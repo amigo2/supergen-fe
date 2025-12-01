@@ -25,11 +25,54 @@ export default function AuthCallback() {
       try {
         // Check if we have an error from Cognito
         if (params.error) {
-          throw new Error(params.error_description || params.error || 'Authentication failed');
+          const errorMsg = Array.isArray(params.error_description) 
+            ? params.error_description[0] 
+            : params.error_description;
+          const errorCode = Array.isArray(params.error) 
+            ? params.error[0] 
+            : params.error;
+          const fullError = errorMsg || errorCode || 'Authentication failed';
+          
+          // Log full error details including URL
+          const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+          console.error('🔴 [Auth] Cognito error:', { 
+            error: errorCode, 
+            description: errorMsg, 
+            allParams: params,
+            currentUrl: currentUrl,
+            errorUrl: currentUrl.includes('error') ? currentUrl : 'N/A'
+          });
+          
+          // Extract error from URL if available
+          if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlError = urlParams.get('error');
+            const urlErrorDesc = urlParams.get('error_description');
+            if (urlError || urlErrorDesc) {
+              console.error('🔴 [Auth] Error from URL params:', {
+                error: urlError,
+                error_description: urlErrorDesc
+              });
+            }
+          }
+          
+          // Handle specific errors
+          if (errorCode === 'invalid_scope') {
+            dispatch(setError(`Invalid scope requested. Please check OAuth scopes configuration. Details: ${errorMsg || errorCode}`));
+          } else if (errorCode === 'invalid_request') {
+            dispatch(setError(`Invalid request parameters. Check redirect URI and client configuration. Details: ${errorMsg || errorCode}`));
+          } else {
+            dispatch(setError(fullError));
+          }
+          
+          // Redirect back to login immediately (don't wait)
+          router.replace('/login');
+          return;
         }
 
         // Check if we have an authorization code
-        if (!params.code) {
+        const code = Array.isArray(params.code) ? params.code[0] : params.code;
+        if (!code) {
           throw new Error('No authorization code received');
         }
 
@@ -46,9 +89,12 @@ export default function AuthCallback() {
         }
 
         // Build Hosted UI domain
-        const hostedUiDomain = config.domain || `${config.userPoolId}.auth.${config.region}.amazoncognito.com`;
+        // Domain format: pool ID in lowercase with underscore removed
+        const domainPart = config.domain 
+          ? config.domain.replace(/^https?:\/\//, '').split('.')[0] // Extract domain from full URL if provided
+          : config.userPoolId.toLowerCase().replace(/_/g, '');
+        const hostedUiDomain = `${domainPart}.auth.${config.region}.amazoncognito.com`;
         const hostedUiBase = `https://${hostedUiDomain}`;
-        const discoveryUrl = `${hostedUiBase}/.well-known/openid-configuration`;
         
         // Build redirect URI (must match the one used in login)
         const redirectUri = Platform.OS === 'web'
@@ -58,17 +104,82 @@ export default function AuthCallback() {
               path: 'auth',
             });
 
-        const discovery = await AuthSession.fetchDiscoveryAsync(discoveryUrl);
+        // Build authority (cognito-idp endpoint) for JWKS
+        const userPoolId = config.userPoolId.trim().replace(/\s+/g, '');
+        const region = config.region.trim();
+        const authority = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;
         
-        const tokenResponse = await AuthSession.exchangeCodeAsync(
-          {
-            clientId: config.clientId,
-            code: params.code as string,
-            redirectUri,
-            extraParams: {},
+        // Manually construct discovery document (avoid CORS issues)
+        const discovery: AuthSession.DiscoveryDocument = {
+          authorizationEndpoint: `${hostedUiBase}/oauth2/authorize`,
+          tokenEndpoint: `${hostedUiBase}/oauth2/token`,
+          revocationEndpoint: `${hostedUiBase}/oauth2/revoke`,
+          userInfoEndpoint: `${hostedUiBase}/oauth2/userInfo`,
+          jwksUri: `${authority}/.well-known/jwks.json`,
+          issuer: authority,
+          endSessionEndpoint: `${hostedUiBase}/logout`,
+        };
+        
+        // Get PKCE verifier from storage (sessionStorage for web, AsyncStorage for mobile)
+        // We always use manual redirect now, so we always have PKCE
+        let codeVerifier: string | null = null;
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          codeVerifier = sessionStorage.getItem('pkce_verifier');
+        } else {
+          // Mobile - use AsyncStorage
+          const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+          codeVerifier = await AsyncStorage.getItem('pkce_verifier');
+        }
+        
+        if (!codeVerifier) {
+          throw new Error('PKCE verifier not found. Please try logging in again.');
+        }
+        
+        console.log('🔵 [Auth] Using PKCE verifier for token exchange');
+        // Manual token exchange with PKCE (like tray_builder does)
+        const tokenEndpoint = `${hostedUiBase}/oauth2/token`;
+        const body = new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: config.clientId,
+          code: code as string,
+          redirect_uri: redirectUri,
+          code_verifier: codeVerifier,
+        });
+        
+        const response = await fetch(tokenEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
           },
-          discovery
-        );
+          body: body.toString(),
+        });
+        
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error('🔴 [Auth] Token exchange failed:', errorText);
+          throw new Error(`Token exchange failed: ${response.status} ${response.statusText}`);
+        }
+        
+        const tokenData = await response.json();
+        const tokenResponse = {
+          accessToken: tokenData.access_token,
+          idToken: tokenData.id_token,
+          refreshToken: tokenData.refresh_token,
+          expiresIn: tokenData.expires_in,
+        };
+        
+        // Clean up storage
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          sessionStorage.removeItem('pkce_verifier');
+          sessionStorage.removeItem('oauth_state');
+          sessionStorage.removeItem('oauth_nonce');
+        } else {
+          // Mobile - use AsyncStorage
+          const AsyncStorage = require('@react-native-async-storage/async-storage').default;
+          await AsyncStorage.removeItem('pkce_verifier');
+          await AsyncStorage.removeItem('oauth_state');
+          await AsyncStorage.removeItem('oauth_nonce');
+        }
 
         const tokens = {
           accessToken: tokenResponse.accessToken,

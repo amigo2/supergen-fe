@@ -1,0 +1,195 @@
+import * as ImageManipulator from 'expo-image-manipulator';
+import { Platform } from 'react-native';
+
+/**
+ * Image utilities for Phase 1
+ * Handles high-resolution capture, compression, and size management
+ * 
+ * Requirements:
+ * - Target resolution: 4032x3024 (12MP) - optimal balance
+ * - Maximum resolution: 5472x3648 (20MP) - best quality
+ * - JPEG quality: 85-90% (not 80%) to preserve ML inference detail
+ * - Minimum resolution: 3024x2268 (7MP) - ML models require high resolution
+ * - Size management: Route to async endpoint if >5MB base64, blocking if <5MB
+ */
+
+export interface ImageCaptureOptions {
+  quality?: number; // JPEG quality (85-90%)
+  maxWidth?: number;
+  maxHeight?: number;
+  compress?: boolean;
+}
+
+export interface ProcessedImage {
+  uri: string;
+  base64: string;
+  width: number;
+  height: number;
+  size: number; // Size in bytes
+  quality: number;
+  shouldUseAsyncEndpoint: boolean; // >5MB base64
+}
+
+/**
+ * Get optimal camera resolution based on network speed
+ * - 5G/WiFi: Use full resolution (4032x3024 or 5472x3648)
+ * - 4G: Use high resolution (4032x3024) or medium (3024x2268) if bandwidth limited
+ */
+export function getOptimalResolution(networkType: 'wifi' | '4g' | '5g' | 'unknown'): {
+  width: number;
+  height: number;
+} {
+  switch (networkType) {
+    case 'wifi':
+    case '5g':
+      // Full resolution - best quality
+      return { width: 4032, height: 3024 }; // 12MP optimal
+      // Alternative: { width: 5472, height: 3648 } for 20MP maximum
+    case '4g':
+      // High resolution - good quality
+      return { width: 4032, height: 3024 }; // 12MP
+    case 'unknown':
+    default:
+      // Default to high resolution
+      return { width: 4032, height: 3024 };
+  }
+}
+
+/**
+ * Process captured image: compress and prepare for upload
+ * Ensures image meets ML model requirements and size constraints
+ */
+export async function processCapturedImage(
+  imageUri: string,
+  options: ImageCaptureOptions = {}
+): Promise<ProcessedImage> {
+  const quality = options.quality ?? 0.87; // 87% - between 85-90%
+  const maxWidth = options.maxWidth ?? 4032;
+  const maxHeight = options.maxHeight ?? 3024;
+
+  // Load image to get original dimensions
+  const imageInfo = await ImageManipulator.manipulateAsync(
+    imageUri,
+    [], // No manipulation yet, just get info
+    { format: ImageManipulator.SaveFormat.JPEG }
+  );
+
+  // Calculate resize if needed (but don't go below 3024x2268)
+  let resizeWidth = imageInfo.width;
+  let resizeHeight = imageInfo.height;
+
+  if (imageInfo.width > maxWidth || imageInfo.height > maxHeight) {
+    const aspectRatio = imageInfo.width / imageInfo.height;
+    
+    if (imageInfo.width > imageInfo.height) {
+      resizeWidth = Math.min(imageInfo.width, maxWidth);
+      resizeHeight = Math.round(resizeWidth / aspectRatio);
+    } else {
+      resizeHeight = Math.min(imageInfo.height, maxHeight);
+      resizeWidth = Math.round(resizeHeight * aspectRatio);
+    }
+
+    // Ensure minimum resolution (7MP = 3024x2268)
+    const minWidth = 3024;
+    const minHeight = 2268;
+    
+    if (resizeWidth < minWidth || resizeHeight < minHeight) {
+      if (resizeWidth < resizeHeight) {
+        resizeHeight = Math.round((resizeWidth / minWidth) * minHeight);
+        resizeWidth = minWidth;
+      } else {
+        resizeWidth = Math.round((resizeHeight / minHeight) * minWidth);
+        resizeHeight = minHeight;
+      }
+    }
+  }
+
+  // Compress image with quality 85-90%
+  const manipulated = await ImageManipulator.manipulateAsync(
+    imageUri,
+    resizeWidth !== imageInfo.width || resizeHeight !== imageInfo.height
+      ? [{ resize: { width: resizeWidth, height: resizeHeight } }]
+      : [],
+    {
+      compress: quality,
+      format: ImageManipulator.SaveFormat.JPEG,
+    }
+  );
+
+  // Convert to base64
+  const base64 = await imageToBase64(manipulated.uri);
+
+  // Calculate size
+  const size = base64.length; // Base64 string length (approximate)
+  const sizeInBytes = Math.round((size * 3) / 4); // Approximate binary size
+
+  // Determine if we should use async endpoint (>5MB base64)
+  const sizeInMB = sizeInBytes / (1024 * 1024);
+  const shouldUseAsyncEndpoint = sizeInMB > 5;
+
+  return {
+    uri: manipulated.uri,
+    base64,
+    width: manipulated.width,
+    height: manipulated.height,
+    size: sizeInBytes,
+    quality: quality * 100, // Convert to percentage
+    shouldUseAsyncEndpoint,
+  };
+}
+
+/**
+ * Convert image URI to base64 string
+ */
+async function imageToBase64(uri: string): Promise<string> {
+  if (Platform.OS === 'web') {
+    // For web, use fetch to get blob and convert
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const base64 = reader.result as string;
+        // Remove data URL prefix
+        const base64Data = base64.split(',')[1] || base64;
+        resolve(base64Data);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  } else {
+    // For native, use FileSystem legacy API (readAsStringAsync is deprecated in new API)
+    const FileSystem = await import('expo-file-system/legacy');
+    // Use string literal 'base64' as encoding
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: 'base64' as any,
+    });
+    return base64;
+  }
+}
+
+/**
+ * Get network type for adaptive resolution
+ */
+export async function getNetworkType(): Promise<'wifi' | '4g' | '5g' | 'unknown'> {
+  try {
+    const NetInfo = await import('@react-native-community/netinfo');
+    const state = await NetInfo.fetch();
+    
+    if (state.type === 'wifi') {
+      return 'wifi';
+    }
+    
+    if (state.type === 'cellular') {
+      // Try to detect 5G vs 4G (this is approximate)
+      // In practice, you might need more sophisticated detection
+      return state.details?.cellularGeneration === '5g' ? '5g' : '4g';
+    }
+    
+    return 'unknown';
+  } catch (error) {
+    console.warn('Failed to get network type:', error);
+    return 'unknown';
+  }
+}
+

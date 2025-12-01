@@ -142,7 +142,8 @@ npm run web
 
 ## Documentation
 
-See the [MOBILE_EXECUTION_PLAN.md](../DOCUMENTATION/MOBILE_EXECUTION_PLAN.md) for detailed development phases and requirements.
+- **[COGNITO_AUTHENTICATION_ARCHITECTURE.md](../DOCUMENTATION/COGNITO_AUTHENTICATION_ARCHITECTURE.md)** - Complete guide to Cognito authentication flow (Frontend & Backend)
+- **[MOBILE_EXECUTION_PLAN.md](../DOCUMENTATION/MOBILE_EXECUTION_PLAN.md)** - Detailed development phases and requirements
 
 ## Backend Integration
 
