@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, Activity
 import { useRouter } from 'expo-router';
 import { useAppDispatch } from '../../src/hooks/useAppDispatch';
 import { useAppSelector } from '../../src/hooks/useAppSelector';
-import { trayService } from '../../src/services/trayService';
+import { trayService, TrayListResponse } from '../../src/services/trayService';
 import {
   setLoading,
   setTrays,
@@ -208,7 +208,10 @@ export default function TraySelectionScreen() {
   // Load trays on mount (skip API calls in override mode since we don't have tokens)
   useEffect(() => {
     if (selectedClient && isAuthenticated && !overrideMode) {
-      loadTrays();
+      // Only load if search term is empty (to avoid double loading)
+      if (!localSearchTerm || localSearchTerm.trim() === '') {
+        loadTrays();
+      }
     } else if (overrideMode && selectedClient) {
       // In override mode, show empty state (no API calls)
       console.log('🔵 [TraySelection] Override mode: Skipping API call (no tokens available)');
@@ -217,15 +220,19 @@ export default function TraySelectionScreen() {
     }
   }, [selectedClient, isAuthenticated, overrideMode, dispatch]);
 
-  // Debounce search
+  // Debounce search and trigger API call
   useEffect(() => {
     const timer = setTimeout(() => {
       dispatch(setSearchTerm(localSearchTerm));
-    }, 300);
+      // Trigger API call when search term changes
+      if (selectedClient && isAuthenticated && !overrideMode) {
+        loadTrays(localSearchTerm);
+      }
+    }, 500); // Increased debounce for API calls
     return () => clearTimeout(timer);
-  }, [localSearchTerm]);
+  }, [localSearchTerm, selectedClient, isAuthenticated, overrideMode]);
 
-  const loadTrays = async () => {
+  const loadTrays = async (searchTerm?: string | unknown) => {
     if (!selectedClient) {
       Alert.alert('Error', 'No client selected');
       return;
@@ -234,12 +241,36 @@ export default function TraySelectionScreen() {
     dispatch(setLoading(true));
     dispatch(setError(null));
 
+    // Handle case where searchTerm might be an event object (from onPress handlers)
+    // Declare outside try/catch so it's available in catch block
+    const searchTermStr = typeof searchTerm === 'string' ? searchTerm : undefined;
+
     try {
-      console.log(`🔵 [TraySelection] Loading trays for client: ${selectedClient}`);
-      const response = await trayService.listTrays(selectedClient);
+      let response: TrayListResponse;
+      
+      // Get id_token for Lambda/API Gateway authentication (if available)
+      let idToken: string | undefined;
+      try {
+        const stored = await authService.getStoredTokens();
+        idToken = stored?.tokens?.idToken;
+      } catch (err) {
+        console.warn('⚠️ [TraySelection] Could not get id_token:', err);
+      }
+      
+      if (searchTermStr && searchTermStr.trim()) {
+        // Use search API when search term is provided
+        console.log(`🔵 [TraySelection] Searching trays for client: ${selectedClient}, term: ${searchTermStr}`);
+        response = await trayService.searchTrays(selectedClient, searchTermStr.trim(), idToken);
+      } else {
+        // Use list API when no search term
+        console.log(`🔵 [TraySelection] Loading trays for client: ${selectedClient}`);
+        response = await trayService.listTrays(selectedClient, idToken);
+      }
+      
       console.log(`✅ [TraySelection] Trays loaded:`, {
         trayCount: response.trays?.length || 0,
         hasInstances: !!response.instances,
+        searchTerm: searchTermStr || 'none',
       });
       
       dispatch(setTrays(response.trays || []));
@@ -265,6 +296,7 @@ export default function TraySelectionScreen() {
         error: errorMessage,
         statusCode,
         client: selectedClient,
+        searchTerm: searchTermStr || 'none',
         errorDetails: err,
       });
       
@@ -404,7 +436,7 @@ export default function TraySelectionScreen() {
     return (
       <ErrorScreen
         message={error}
-        onRetry={loadTrays}
+        onRetry={() => loadTrays()}
       />
     );
   }
@@ -477,7 +509,7 @@ export default function TraySelectionScreen() {
             {!isLoading && trays.length > 0 && (
               <TouchableOpacity
                 style={styles.refreshButton}
-                onPress={loadTrays}
+                onPress={() => loadTrays()}
               >
                 <Text style={styles.refreshButtonText}>↻ Refresh</Text>
               </TouchableOpacity>

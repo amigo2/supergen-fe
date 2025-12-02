@@ -34,6 +34,8 @@ const traySlice = createSlice({
     },
     setTrays: (state, action: PayloadAction<Tray[]>) => {
       state.trays = action.payload;
+      // If there's a search term, the backend already filtered, so show all returned trays
+      // Otherwise, show all trays
       state.filteredTrays = action.payload;
       state.error = null;
     },
@@ -54,10 +56,13 @@ const traySlice = createSlice({
     },
     setSearchTerm: (state, action: PayloadAction<string>) => {
       state.searchTerm = action.payload;
-      // Filter trays based on search term
+      // Note: Backend handles filtering when searchTerm is provided
+      // This frontend filtering is a fallback for client-side filtering
+      // When backend search is used, filteredTrays is set by setTrays with backend-filtered results
       if (action.payload.trim() === '') {
         state.filteredTrays = state.trays;
       } else {
+        // Frontend fallback filtering (backend search should handle this, but keep as backup)
         const term = action.payload.toLowerCase();
         state.filteredTrays = state.trays.filter(
           (tray) =>

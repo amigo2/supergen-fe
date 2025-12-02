@@ -10,6 +10,7 @@ export interface TrayListRequest {
   client: string;
   operation?: 'list' | 'search';
   searchTerm?: string;
+  idToken?: string; // Optional: id_token for Lambda/API Gateway authentication
 }
 
 /**
@@ -21,12 +22,17 @@ export class TrayService {
    * List available trays for a client
    * Endpoint: POST /api/v2/trays
    */
-  async listTrays(client: string): Promise<TrayListResponse> {
+  async listTrays(client: string, idToken?: string): Promise<TrayListResponse> {
     try {
-      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', {
+      const requestBody: TrayListRequest = {
         client,
         operation: 'list',
-      });
+      };
+      // Include id_token if provided (for Lambda/API Gateway authentication)
+      if (idToken) {
+        requestBody.idToken = idToken;
+      }
+      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', requestBody);
       return response;
     } catch (error) {
       console.error('Failed to fetch trays:', error);
@@ -38,13 +44,18 @@ export class TrayService {
    * Search trays by term
    * Endpoint: POST /api/v2/trays
    */
-  async searchTrays(client: string, searchTerm: string): Promise<TrayListResponse> {
+  async searchTrays(client: string, searchTerm: string, idToken?: string): Promise<TrayListResponse> {
     try {
-      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', {
+      const requestBody: TrayListRequest = {
         client,
         operation: 'search',
         searchTerm,
-      });
+      };
+      // Include id_token if provided (for Lambda/API Gateway authentication)
+      if (idToken) {
+        requestBody.idToken = idToken;
+      }
+      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', requestBody);
       return response;
     } catch (error) {
       console.error('Failed to search trays:', error);
