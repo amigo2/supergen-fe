@@ -48,22 +48,51 @@ class ApiClient {
 
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
+      console.log(`🔵 [API] Token found, adding to Authorization header`, {
+        tokenLength: token.length,
+        tokenPreview: token.substring(0, 30) + '...',
+      });
+    } else {
+      console.warn(`⚠️ [API] No token available for request to ${endpoint}`);
     }
 
     const url = `${this.baseURL}${endpoint}`;
+    
+    // Log request details for debugging
+    console.log(`🔵 [API] ${options.method || 'GET'} ${url}`, {
+      hasToken: !!token,
+      tokenPreview: token ? token.substring(0, 20) + '...' : 'none',
+      headers: Object.keys(headers),
+    });
     
     try {
       const response = await fetch(url, {
         ...options,
         headers,
       });
+      
+      console.log(`🔵 [API] Response: ${response.status} ${response.statusText}`, {
+        url,
+        status: response.status,
+        ok: response.ok,
+      });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
+        let errorData: any = {};
+        try {
+          const text = await response.text();
+          if (text) {
+            errorData = JSON.parse(text);
+          }
+        } catch {
+          // If JSON parsing fails, use empty object
+        }
+        
         throw {
-          message: errorData.message || `HTTP ${response.status}: ${response.statusText}`,
+          message: errorData.message || errorData.detail || `HTTP ${response.status}: ${response.statusText}`,
           status: response.status,
-          code: errorData.code,
+          code: errorData.code || `HTTP_${response.status}`,
+          details: errorData.details,
         } as ApiError;
       }
 

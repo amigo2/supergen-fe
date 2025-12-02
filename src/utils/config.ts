@@ -7,8 +7,25 @@ function cleanEnvVar(value: string | undefined): string {
 
 // App configuration
 
+// Default to local backend for development, remote for production
+const getDefaultApiUrl = () => {
+  // In development mode, prioritize local backend (override env var if it's remote)
+  if (__DEV__) {
+    const envUrl = process.env.EXPO_PUBLIC_API_URL;
+    // If env var is set to a remote URL in dev, use localhost instead
+    if (envUrl && (envUrl.includes('scalpelapps.com') || envUrl.includes('scalpel.ai'))) {
+      console.log('🔵 [Config] Development mode: Overriding remote API URL with localhost');
+      return 'http://localhost:5003';
+    }
+    // If env var is set to localhost or not set, use localhost
+    return envUrl || 'http://localhost:5003';
+  }
+  // Production: use env var or default
+  return process.env.EXPO_PUBLIC_API_URL || 'https://api.scalpel.ai';
+};
+
 export const APP_CONFIG = {
-  apiBaseUrl: process.env.EXPO_PUBLIC_API_URL || 'https://api.scalpel.ai',
+  apiBaseUrl: getDefaultApiUrl(),
   
   // Cognito configurations will be set via environment variables
   // All values are cleaned to remove any whitespace
@@ -30,6 +47,7 @@ export const APP_CONFIG = {
 
 // Debug: Log environment variable loading (only in development)
 if (__DEV__) {
+  console.log('🔵 [Config] API Base URL:', APP_CONFIG.apiBaseUrl);
   console.log('🔵 [Config] Environment variables loaded:', {
     mayo: {
       hasUserPoolId: !!APP_CONFIG.cognito.mayo.userPoolId,

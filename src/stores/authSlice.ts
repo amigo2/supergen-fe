@@ -38,6 +38,10 @@ const authSlice = createSlice({
       state.isAuthenticated = true;
       state.isLoading = false;
       state.error = null;
+      // Preserve selectedClient from user if not already set
+      if (!state.selectedClient && action.payload.user.client) {
+        state.selectedClient = action.payload.user.client as Client;
+      }
     },
     logout: (state) => {
       state.isAuthenticated = false;
@@ -45,6 +49,7 @@ const authSlice = createSlice({
       state.tokens = null;
       state.selectedClient = null;
       state.error = null;
+      state.overrideMode = false; // Clear override mode on logout
     },
     setError: (state, action: PayloadAction<string | null>) => {
       state.error = action.payload;

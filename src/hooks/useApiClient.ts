@@ -11,11 +11,22 @@ export function useApiClient() {
   const { tokens, overrideMode } = useAppSelector((state) => state.auth);
 
   useEffect(() => {
+    console.log('🔵 [useApiClient] Setting auth token getter', {
+      hasTokens: !!tokens,
+      hasAccessToken: !!tokens?.accessToken,
+      overrideMode,
+    });
+    
     apiClient.setAuthTokenGetter(() => {
+      const token = tokens?.accessToken || null;
+      console.log('🔵 [useApiClient] Token getter called', {
+        hasToken: !!token,
+        tokenLength: token?.length || 0,
+      });
       // Always try to use tokens if available, even in override mode
       // Some endpoints (like /api/v2/trays) require authentication
       // Override mode bypasses login UI but still needs tokens for protected endpoints
-      return tokens?.accessToken || null;
+      return token;
     });
   }, [tokens, overrideMode]);
 }

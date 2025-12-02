@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CognitoConfig, AuthTokens, User, Client } from '../types/auth';
 import { APP_CONFIG } from '../utils/config';
+import { generateRandomString, generateCodeChallenge } from '../utils/cryptoUtils';
 
 // Client to Cognito configuration mapping
 const COGNITO_CONFIGS: Record<Client, CognitoConfig> = {
@@ -124,10 +125,18 @@ export class AuthService {
       redirectUri = `${origin}/auth`;
     } else {
       // On mobile, use custom scheme (must match what's registered in Cognito)
+      // Force use of custom scheme even in development to match Cognito configuration
       redirectUri = AuthSession.makeRedirectUri({
         scheme: 'scalpel',
         path: 'auth',
+        useProxy: false, // Don't use Expo proxy, use direct custom scheme
       });
+      
+      // If makeRedirectUri returns exp:// URL in development, override it with custom scheme
+      if (redirectUri.startsWith('exp://')) {
+        redirectUri = 'scalpel://auth';
+        console.log('🔵 [Auth] Overriding Expo dev URL with custom scheme:', redirectUri);
+      }
     }
     
     // Normalize: remove trailing slash (like tray_builder does)
@@ -213,46 +222,23 @@ export class AuthService {
     if (Platform.OS === 'web') {
       console.log('🔵 [Auth] Web platform - redirecting directly to Cognito Hosted UI');
       
-      // Generate PKCE challenge (like tray_builder does)
-      // Generate code verifier and challenge
-      const generateRandomString = (length: number): string => {
-        const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
-        let result = '';
-        const values = new Uint8Array(length);
-        crypto.getRandomValues(values);
-        for (let i = 0; i < length; i++) {
-          result += charset[values[i] % charset.length];
-        }
-        return result;
-      };
-
-      const base64UrlEncode = (buffer: ArrayBuffer): string => {
-        const bytes = new Uint8Array(buffer);
-        let binary = '';
-        for (let i = 0; i < bytes.length; i++) {
-          binary += String.fromCharCode(bytes[i]);
-        }
-        return btoa(binary)
-          .replace(/\+/g, '-')
-          .replace(/\//g, '_')
-          .replace(/=/g, '');
-      };
-
+      // Generate PKCE challenge using cross-platform crypto utils
       const codeVerifier = generateRandomString(128);
-      const codeChallenge = await crypto.subtle
-        .digest('SHA-256', new TextEncoder().encode(codeVerifier))
-        .then(base64UrlEncode);
+      const codeChallenge = await generateCodeChallenge(codeVerifier);
 
       // Generate state and nonce (like tray_builder does)
       const state = generateRandomString(32);
       const nonce = generateRandomString(32);
       
       // Store code verifier, state, and nonce in sessionStorage for token exchange
+      // CRITICAL: Also store the client so we can retrieve it in the callback
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('pkce_verifier', codeVerifier);
         sessionStorage.setItem('oauth_state', state);
         sessionStorage.setItem('oauth_nonce', nonce);
         sessionStorage.setItem('oauth_redirect_uri', redirectUri); // Store for comparison
+        sessionStorage.setItem('oauth_client', client); // Store client for callback
+        console.log('🔵 [Auth] Stored client in sessionStorage:', client);
       }
       
       // clientId is already validated at the top of the function (line 64)
@@ -343,89 +329,145 @@ export class AuthService {
       return new Promise(() => {});
     }
     
-    // For mobile (iOS/Android), also redirect directly (like web)
-    // expo-auth-session's promptAsync tries to use the authority endpoint which doesn't work with Cognito
-    console.log('🔵 [Auth] Mobile platform - redirecting directly to Cognito Hosted UI');
+    // For mobile (iOS/Android), use expo-auth-session's promptAsync with manual discovery document
+    // This handles deep linking properly and is more reliable than manual Linking.openURL
+    console.log('🔵 [Auth] Mobile platform - using expo-auth-session promptAsync');
     
-    // Generate PKCE challenge (same as web)
-    const generateRandomString = (length: number): string => {
-      const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
-      let result = '';
-      const values = new Uint8Array(length);
-      crypto.getRandomValues(values);
-      for (let i = 0; i < length; i++) {
-        result += charset[values[i] % charset.length];
-      }
-      return result;
-    };
-
-    const base64UrlEncode = (buffer: ArrayBuffer): string => {
-      const bytes = new Uint8Array(buffer);
-      let binary = '';
-      for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      return btoa(binary)
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=/g, '');
-    };
-
-    const codeVerifier = generateRandomString(128);
-    const codeChallenge = await crypto.subtle
-      .digest('SHA-256', new TextEncoder().encode(codeVerifier))
-      .then(base64UrlEncode);
-
-    // Generate state and nonce
-    const state = generateRandomString(32);
-    const nonce = generateRandomString(32);
+    // Use the AuthRequest we already created (with PKCE enabled)
+    // Set the discovery document manually to avoid CORS issues
+    request.discovery = discovery;
     
-    // Store code verifier, state, and nonce in AsyncStorage for token exchange
-    await AsyncStorage.setItem('pkce_verifier', codeVerifier);
-    await AsyncStorage.setItem('oauth_state', state);
-    await AsyncStorage.setItem('oauth_nonce', nonce);
-    await AsyncStorage.setItem('oauth_redirect_uri', redirectUri);
+    console.log('🔵 [Auth] Starting auth session with promptAsync...');
+    console.log('🔵 [Auth] Redirect URI:', redirectUri);
+    console.log('🔵 [Auth] Discovery endpoints:', {
+      authorizationEndpoint: discovery.authorizationEndpoint,
+      tokenEndpoint: discovery.tokenEndpoint,
+    });
     
-    // clientId is already validated at the top of the function (line 64)
-    // Build the authorization URL with PKCE (exactly like web)
-    const params = new URLSearchParams();
-    params.set('response_type', 'code');
-    params.set('client_id', clientId); // Use validated clientId from top of function
-    params.set('redirect_uri', redirectUri);
-    params.set('scope', client === 'mayo' ? 'email openid phone' : 'email openid profile');
-    params.set('code_challenge_method', 'S256');
-    params.set('code_challenge', codeChallenge);
-    params.set('state', state);
-    params.set('nonce', nonce);
-    
-    // Verify client_id is in the params
-    const clientIdInParams = params.get('client_id');
-    if (!clientIdInParams || clientIdInParams === 'null' || clientIdInParams === 'undefined') {
-      console.error('🔴 [Auth] Client ID is null/undefined in URL params!', {
-        originalClientId: this.config.clientId,
-        clientIdInParams,
-        config: this.config,
+    try {
+      // Use promptAsync which handles the OAuth flow properly on mobile
+      // It will open the browser/Safari, handle the redirect, and return the result
+      const promptResult = await request.promptAsync(discovery, {
+        useProxy: false, // Don't use Expo proxy, use direct redirect
       });
-      throw new Error('Client ID is null or undefined. Check environment variables.');
+      
+      if (promptResult.type === 'success') {
+        console.log('✅ [Auth] promptAsync succeeded, exchanging code for tokens...');
+        
+        // promptAsync returns a code, we need to exchange it for tokens
+        // The code verifier is stored in the request object when PKCE is enabled
+        if (!promptResult.params.code) {
+          throw new Error('No authorization code received from promptAsync');
+        }
+        
+        // Get the code verifier from the request (it's stored internally when PKCE is enabled)
+        // Access it via the request's codeVerifier property
+        const codeVerifier = (request as any).codeVerifier;
+        if (!codeVerifier) {
+          console.error('🔴 [Auth] Code verifier not found in request object');
+          throw new Error('Code verifier not found. PKCE flow may have failed.');
+        }
+        
+        console.log('🔵 [Auth] Using code verifier from request for token exchange');
+        
+        // Manual token exchange with the correct code verifier
+        // This ensures we use the same code verifier that was used in the authorization request
+        const tokenEndpoint = `${hostedUiBase}/oauth2/token`;
+        const body = new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: this.config.clientId,
+          code: promptResult.params.code,
+          redirect_uri: redirectUri,
+          code_verifier: codeVerifier,
+        });
+        
+        console.log('🔵 [Auth] Exchanging code for tokens...', {
+          hasCode: !!promptResult.params.code,
+          hasCodeVerifier: !!codeVerifier,
+          codeVerifierLength: codeVerifier?.length || 0,
+        });
+        
+        const response = await fetch(tokenEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: body.toString(),
+        });
+        
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error('🔴 [Auth] Token exchange failed:', errorText);
+          throw new Error(`Token exchange failed: ${response.status} ${response.statusText}`);
+        }
+        
+        const tokenData = await response.json();
+        const tokens = {
+          accessToken: tokenData.access_token,
+          idToken: tokenData.id_token || '',
+          refreshToken: tokenData.refresh_token || '',
+          expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
+        };
+        
+        // Extract user info from ID token
+        const user = this.extractUserFromToken(tokens.idToken, client);
+        
+        // Store tokens
+        await this.storeTokens(tokens, client, user);
+        
+        console.log('✅ [Auth] Mobile login successful');
+        return { tokens, user };
+      } else if (promptResult.type === 'error') {
+        const errorMsg = promptResult.error?.message || promptResult.error?.code || 'Authentication failed';
+        console.error('🔴 [Auth] promptAsync error:', errorMsg);
+        throw new Error(errorMsg);
+      } else {
+        console.log('🔵 [Auth] Authentication was cancelled by user');
+        throw new Error('Authentication was cancelled');
+      }
+    } catch (error) {
+      console.error('🔴 [Auth] promptAsync error:', error);
+      // Fallback to manual redirect if promptAsync fails
+      console.log('🔵 [Auth] Falling back to manual redirect...');
+      
+      // Generate PKCE challenge using cross-platform crypto utils
+      const codeVerifier = generateRandomString(128);
+      const codeChallenge = await generateCodeChallenge(codeVerifier);
+      const state = generateRandomString(32);
+      const nonce = generateRandomString(32);
+      
+      // Store code verifier, state, and nonce in AsyncStorage for token exchange
+      // CRITICAL: Also store the client so we can retrieve it in the callback
+      await AsyncStorage.setItem('pkce_verifier', codeVerifier);
+      await AsyncStorage.setItem('oauth_state', state);
+      await AsyncStorage.setItem('oauth_nonce', nonce);
+      await AsyncStorage.setItem('oauth_redirect_uri', redirectUri);
+      await AsyncStorage.setItem('oauth_client', client); // Store client for callback
+      console.log('🔵 [Auth] Stored PKCE data in AsyncStorage for fallback flow');
+      
+      // Build the authorization URL with PKCE
+      const params = new URLSearchParams();
+      params.set('response_type', 'code');
+      params.set('client_id', clientId);
+      params.set('redirect_uri', redirectUri);
+      params.set('scope', client === 'mayo' ? 'email openid phone' : 'email openid profile');
+      params.set('code_challenge_method', 'S256');
+      params.set('code_challenge', codeChallenge);
+      params.set('state', state);
+      params.set('nonce', nonce);
+      
+      const authUrl = `${hostedUiBase}/oauth2/authorize?${params.toString()}`;
+      
+      console.log('🔵 [Auth] Fallback: Opening authorization URL manually');
+      const canOpen = await Linking.canOpenURL(authUrl);
+      if (canOpen) {
+        await Linking.openURL(authUrl);
+        // Return promise that never resolves (redirect happens, handled by /app/auth.tsx)
+        return new Promise(() => {});
+      } else {
+        throw new Error('Cannot open authorization URL');
+      }
     }
-    
-    const authUrl = `${hostedUiBase}/oauth2/authorize?${params.toString()}`;
-    
-    console.log('🔵 [Auth] Mobile authorization URL:', authUrl);
-    console.log('🔵 [Auth] Redirecting to Cognito Hosted UI...');
-    
-    // Use Linking to open the URL (works on both iOS and Android)
-    const canOpen = await Linking.canOpenURL(authUrl);
-    if (canOpen) {
-      await Linking.openURL(authUrl);
-    } else {
-      throw new Error('Cannot open authorization URL');
-    }
-    
-    // This will never resolve because we're redirecting
-    // The actual token exchange happens in /app/auth.tsx callback route
-    // Return a promise that never resolves (the redirect happens)
-    return new Promise(() => {});
   }
 
   private extractUserFromToken(idToken: string, client: Client): User {
@@ -455,24 +497,82 @@ export class AuthService {
   }
 
   async storeTokens(tokens: AuthTokens, client: Client, user: User): Promise<void> {
-    await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.accessToken, tokens.accessToken);
-    await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.idToken, tokens.idToken);
-    await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.refreshToken, tokens.refreshToken);
-    await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.expiresAt, tokens.expiresAt.toString());
-    await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.client, client);
-    await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.user, JSON.stringify(user));
+    if (Platform.OS === 'web') {
+      // On web, use localStorage (SecureStore doesn't work on web)
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(TOKEN_STORAGE_KEYS.accessToken, tokens.accessToken);
+        localStorage.setItem(TOKEN_STORAGE_KEYS.idToken, tokens.idToken);
+        localStorage.setItem(TOKEN_STORAGE_KEYS.refreshToken, tokens.refreshToken);
+        localStorage.setItem(TOKEN_STORAGE_KEYS.expiresAt, tokens.expiresAt.toString());
+        localStorage.setItem(TOKEN_STORAGE_KEYS.client, client);
+        localStorage.setItem(TOKEN_STORAGE_KEYS.user, JSON.stringify(user));
+      }
+    } else {
+      // On native, use SecureStore
+      await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.accessToken, tokens.accessToken);
+      await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.idToken, tokens.idToken);
+      await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.refreshToken, tokens.refreshToken);
+      await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.expiresAt, tokens.expiresAt.toString());
+      await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.client, client);
+      await SecureStore.setItemAsync(TOKEN_STORAGE_KEYS.user, JSON.stringify(user));
+    }
   }
 
   async getStoredTokens(): Promise<{ tokens: AuthTokens; user: User; client: Client } | null> {
     try {
-      const accessToken = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.accessToken);
-      const idToken = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.idToken);
-      const refreshToken = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.refreshToken);
-      const expiresAtStr = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.expiresAt);
-      const client = (await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.client)) as Client | null;
-      const userStr = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.user);
+      let accessToken: string | null;
+      let idToken: string | null;
+      let refreshToken: string | null;
+      let expiresAtStr: string | null;
+      let client: Client | null;
+      let userStr: string | null;
 
+      if (Platform.OS === 'web') {
+        // On web, use localStorage
+        if (typeof window === 'undefined') {
+          console.log('🔴 [Auth] getStoredTokens: window is undefined');
+          return null;
+        }
+        accessToken = localStorage.getItem(TOKEN_STORAGE_KEYS.accessToken);
+        idToken = localStorage.getItem(TOKEN_STORAGE_KEYS.idToken);
+        refreshToken = localStorage.getItem(TOKEN_STORAGE_KEYS.refreshToken);
+        expiresAtStr = localStorage.getItem(TOKEN_STORAGE_KEYS.expiresAt);
+        client = localStorage.getItem(TOKEN_STORAGE_KEYS.client) as Client | null;
+        userStr = localStorage.getItem(TOKEN_STORAGE_KEYS.user);
+        
+        // Debug: Log what's actually in localStorage
+        if (__DEV__) {
+          console.log('🔵 [Auth] getStoredTokens - localStorage check:', {
+            hasAccessToken: !!accessToken,
+            hasIdToken: !!idToken,
+            hasRefreshToken: !!refreshToken,
+            hasExpiresAt: !!expiresAtStr,
+            hasClient: !!client,
+            clientValue: client,
+            hasUser: !!userStr,
+            allKeys: Object.keys(localStorage).filter(k => k.startsWith('auth_')),
+          });
+        }
+      } else {
+        // On native, use SecureStore
+        accessToken = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.accessToken);
+        idToken = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.idToken);
+        refreshToken = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.refreshToken);
+        expiresAtStr = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.expiresAt);
+        client = (await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.client)) as Client | null;
+        userStr = await SecureStore.getItemAsync(TOKEN_STORAGE_KEYS.user);
+      }
+
+      // Detailed logging of what's missing
       if (!accessToken || !idToken || !refreshToken || !expiresAtStr || !client || !userStr) {
+        console.warn('⚠️ [Auth] getStoredTokens - Missing required fields:', {
+          hasAccessToken: !!accessToken,
+          hasIdToken: !!idToken,
+          hasRefreshToken: !!refreshToken,
+          hasExpiresAt: !!expiresAtStr,
+          hasClient: !!client,
+          hasUser: !!userStr,
+        });
         return null;
       }
 
@@ -492,17 +592,31 @@ export class AuthService {
 
       return { tokens, user, client };
     } catch (error) {
+      console.error('🔴 [Auth] Error getting stored tokens:', error);
       return null;
     }
   }
 
   async logout(): Promise<void> {
-    await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.accessToken);
-    await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.idToken);
-    await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.refreshToken);
-    await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.expiresAt);
-    await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.client);
-    await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.user);
+    if (Platform.OS === 'web') {
+      // On web, use localStorage
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(TOKEN_STORAGE_KEYS.accessToken);
+        localStorage.removeItem(TOKEN_STORAGE_KEYS.idToken);
+        localStorage.removeItem(TOKEN_STORAGE_KEYS.refreshToken);
+        localStorage.removeItem(TOKEN_STORAGE_KEYS.expiresAt);
+        localStorage.removeItem(TOKEN_STORAGE_KEYS.client);
+        localStorage.removeItem(TOKEN_STORAGE_KEYS.user);
+      }
+    } else {
+      // On native, use SecureStore
+      await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.accessToken);
+      await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.idToken);
+      await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.refreshToken);
+      await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.expiresAt);
+      await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.client);
+      await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEYS.user);
+    }
     this.config = null;
   }
 }

@@ -1,12 +1,13 @@
-import { useEffect } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAppDispatch } from '../src/hooks/useAppDispatch';
 import { useAppSelector } from '../src/hooks/useAppSelector';
-import { loginSuccess, setLoading, setError } from '../src/stores/authSlice';
+import { loginSuccess, setLoading, setError, setClient } from '../src/stores/authSlice';
 import { authService } from '../src/services/authService';
 import LoadingScreen from '../src/components/LoadingScreen';
 import { Platform } from 'react-native';
 import * as AuthSession from 'expo-auth-session';
+import { Client } from '../src/types/auth';
 
 /**
  * Auth callback route - handles OAuth redirect from Cognito
@@ -17,9 +18,33 @@ export default function AuthCallback() {
   const params = useLocalSearchParams();
   const dispatch = useAppDispatch();
   const { selectedClient } = useAppSelector((state) => state.auth);
+  const [isMounted, setIsMounted] = useState(false);
+  const hasProcessedRef = useRef(false);
+
+  // Wait for component to mount before attempting navigation
+  useEffect(() => {
+    // Small delay to ensure router is ready
+    const timer = setTimeout(() => {
+      console.log('✅ [Auth] Router ready');
+      setIsMounted(true);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
+    // Don't run callback until component is mounted and haven't processed yet
+    if (!isMounted) {
+      return;
+    }
+    
+    if (hasProcessedRef.current) {
+      console.log('⚠️ [Auth] Callback already processed, skipping...');
+      return;
+    }
+
     const handleCallback = async () => {
+      hasProcessedRef.current = true; // Prevent multiple executions
+      console.log('🚀 [Auth] Starting authentication callback...');
       dispatch(setLoading(true));
       
       try {
@@ -76,12 +101,30 @@ export default function AuthCallback() {
           throw new Error('No authorization code received');
         }
 
+        // CRITICAL: Get client from Redux OR sessionStorage (in case Redux state was lost)
+        let clientToUse = selectedClient;
+        if (!clientToUse && Platform.OS === 'web' && typeof window !== 'undefined') {
+          const storedClient = sessionStorage.getItem('oauth_client') as Client | null;
+          if (storedClient && (storedClient === 'mayo' || storedClient === 'gmlx')) {
+            console.log(`🔵 [Auth] Retrieved client from sessionStorage: ${storedClient}`);
+            clientToUse = storedClient;
+            // Update Redux state
+            dispatch(setClient(storedClient));
+          }
+        }
+        
+        console.log(`🔵 [Auth] Using client: ${clientToUse || 'none'}`);
+        
         // We need the client to complete the auth flow
-        if (!selectedClient) {
+        if (!clientToUse) {
+          console.log('🔴 [Auth] No client found in Redux or sessionStorage, redirecting to client-selection');
           router.replace('/client-selection');
           return;
         }
 
+        // Set the client in authService (needed for config)
+        authService.setClient(clientToUse);
+        
         // Complete the token exchange
         const config = authService.getConfig();
         if (!config) {
@@ -97,12 +140,26 @@ export default function AuthCallback() {
         const hostedUiBase = `https://${hostedUiDomain}`;
         
         // Build redirect URI (must match the one used in login)
-        const redirectUri = Platform.OS === 'web'
-          ? `${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8081'}/auth`
-          : AuthSession.makeRedirectUri({
-              scheme: 'scalpel',
-              path: 'auth',
-            });
+        let redirectUri: string;
+        if (Platform.OS === 'web') {
+          redirectUri = `${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8081'}/auth`;
+        } else {
+          // On mobile, use custom scheme (must match what's registered in Cognito)
+          redirectUri = AuthSession.makeRedirectUri({
+            scheme: 'scalpel',
+            path: 'auth',
+            useProxy: false, // Don't use Expo proxy, use direct custom scheme
+          });
+          
+          // If makeRedirectUri returns exp:// URL in development, override it with custom scheme
+          if (redirectUri.startsWith('exp://')) {
+            redirectUri = 'scalpel://auth';
+            console.log('🔵 [Auth] Overriding Expo dev URL with custom scheme:', redirectUri);
+          }
+        }
+        
+        // Normalize: remove trailing slash
+        redirectUri = redirectUri.replace(/\/+$/, '');
 
         // Build authority (cognito-idp endpoint) for JWKS
         const userPoolId = config.userPoolId.trim().replace(/\s+/g, '');
@@ -203,20 +260,61 @@ export default function AuthCallback() {
           id: payload.sub || '',
           email: payload.email || '',
           name: payload.name || payload['cognito:username'] || '',
-          client: selectedClient,
+          client: clientToUse,
           poolId: config.userPoolId,
         };
 
-        // Store tokens
-        await authService.storeTokens(tokens, selectedClient, user);
+        // Store tokens first (CRITICAL: Do this before Redux update)
+        console.log(`🔵 [Auth] Storing tokens... (client: ${clientToUse}, email: ${user.email})`);
+        await authService.storeTokens(tokens, clientToUse, user);
         
-        // Update Redux store
+        // Verify tokens were stored
+        const verifyStored = await authService.getStoredTokens();
+        if (!verifyStored || !verifyStored.tokens || !verifyStored.tokens.accessToken) {
+          console.log('🔴 [Auth] Tokens not found after storage, retrying...');
+          await authService.storeTokens(tokens, clientToUse, user);
+          await new Promise(resolve => setTimeout(resolve, 100));
+          const verifyStored2 = await authService.getStoredTokens();
+          if (!verifyStored2 || !verifyStored2.tokens || !verifyStored2.tokens.accessToken) {
+            throw new Error('Failed to store tokens after retry');
+          }
+          console.log('✅ [Auth] Tokens stored successfully after retry');
+        } else {
+          console.log('✅ [Auth] Tokens stored and verified successfully');
+        }
+        
+        // Update Redux store AFTER tokens are confirmed stored
+        dispatch(setClient(clientToUse)); // Ensure client is set in Redux
         dispatch(loginSuccess({ user, tokens }));
         
-        // Redirect to home
-        router.replace('/home');
+        // Wait for Redux state to propagate
+        await new Promise(resolve => setTimeout(resolve, 200));
+        
+        // Clean up sessionStorage
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          sessionStorage.removeItem('oauth_client');
+        }
+        
+        console.log('✅ [Auth] Login successful, redirecting to tray-selection');
+        
+        // Small delay to ensure everything is ready before redirect
+        await new Promise(resolve => setTimeout(resolve, 300));
+        
+        // Redirect directly to tray selection (Spot Check workflow)
+        setTimeout(() => {
+          try {
+            router.replace('/spot-check/tray-selection');
+          } catch (navError) {
+            console.error('🔴 [Auth] Navigation error:', navError);
+            // Fallback: try using window.location for web
+            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+              window.location.href = '/spot-check/tray-selection';
+            }
+          }
+        }, 100);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'Authentication failed';
+        console.error('🔴 [Auth] Error:', errorMessage);
         dispatch(setError(errorMessage));
       } finally {
         dispatch(setLoading(false));
@@ -224,7 +322,8 @@ export default function AuthCallback() {
     };
 
     handleCallback();
-  }, [params, router, dispatch, selectedClient]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMounted]); // Only depend on isMounted, params are checked inside
 
   // Show loading while processing
   return <LoadingScreen message="Completing authentication..." />;

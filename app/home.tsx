@@ -1,37 +1,25 @@
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useAppSelector } from '../src/hooks/useAppSelector';
 import { useAppDispatch } from '../src/hooks/useAppDispatch';
-import { logout, disableOverride } from '../src/stores/authSlice';
+import { logout } from '../src/stores/authSlice';
 import { authService } from '../src/services/authService';
 import { useRouter } from 'expo-router';
 
 export default function HomeScreen() {
-  const { user, overrideMode } = useAppSelector((state) => state.auth);
+  const { user } = useAppSelector((state) => state.auth);
   const dispatch = useAppDispatch();
   const router = useRouter();
 
   const handleLogout = async () => {
-    if (overrideMode) {
-      // In override mode, just disable override and go back to client selection
-      dispatch(disableOverride());
-    } else {
-      // Normal logout - clear tokens
-      await authService.logout();
-      dispatch(logout());
-    }
+    // Clear tokens and logout
+    await authService.logout();
+    dispatch(logout());
     router.replace('/client-selection');
   };
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>Welcome to Scalpel</Text>
-      
-      {overrideMode && (
-        <View style={styles.overrideBanner}>
-          <Text style={styles.overrideBannerText}>🔒 OVERRIDE MODE</Text>
-          <Text style={styles.overrideBannerSubtext}>Authentication bypassed - No token required</Text>
-        </View>
-      )}
       
       {user && (
         <>
@@ -51,9 +39,7 @@ export default function HomeScreen() {
       </View>
       
       <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-        <Text style={styles.logoutButtonText}>
-          {overrideMode ? 'Exit Override Mode' : 'Logout'}
-        </Text>
+        <Text style={styles.logoutButtonText}>Logout</Text>
       </TouchableOpacity>
     </View>
   );
@@ -99,26 +85,6 @@ const styles = StyleSheet.create({
   workflowButtonSubtext: {
     color: '#fff',
     fontSize: 14,
-    opacity: 0.9,
-  },
-  overrideBanner: {
-    backgroundColor: '#FF9500',
-    padding: 16,
-    borderRadius: 8,
-    marginBottom: 24,
-    width: '100%',
-    maxWidth: 300,
-    alignItems: 'center',
-  },
-  overrideBannerText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 4,
-  },
-  overrideBannerSubtext: {
-    color: '#fff',
-    fontSize: 12,
     opacity: 0.9,
   },
   logoutButton: {
