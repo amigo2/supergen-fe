@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAppDispatch } from '../../src/hooks/useAppDispatch';
 import { useAppSelector } from '../../src/hooks/useAppSelector';
@@ -267,13 +268,18 @@ export default function TraySelectionScreen() {
         response = await trayService.listTrays(selectedClient, idToken);
       }
       
+      // Limit trays to first 100 to prevent performance issues
+      const maxTrays = 100;
+      const limitedTrays = (response.trays || []).slice(0, maxTrays);
+      
       console.log(`✅ [TraySelection] Trays loaded:`, {
         trayCount: response.trays?.length || 0,
+        limitedCount: limitedTrays.length,
         hasInstances: !!response.instances,
         searchTerm: searchTermStr || 'none',
       });
       
-      dispatch(setTrays(response.trays || []));
+      dispatch(setTrays(limitedTrays));
       
       // Load instances if provided
       if (response.instances) {
@@ -386,7 +392,12 @@ export default function TraySelectionScreen() {
       
       // Navigate to client selection
       console.log('🔵 [TraySelection] Redirecting to client-selection...');
-      router.replace('/client-selection');
+      // Use push instead of replace on mobile for better navigation
+      if (Platform.OS === 'web') {
+        router.replace('/client-selection');
+      } else {
+        router.push('/client-selection');
+      }
     } catch (error) {
       console.error('🔴 [TraySelection] Logout error:', error);
       const errorMsg = `Failed to logout: ${error instanceof Error ? error.message : 'Unknown error'}`;
@@ -400,32 +411,8 @@ export default function TraySelectionScreen() {
   };
 
   const handleLogout = () => {
-    // Use web-compatible confirmation on web, Alert on native
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const confirmed = window.confirm('Are you sure you want to logout?');
-      if (confirmed) {
-        performLogout();
-      } else {
-        console.log('🔵 [TraySelection] Logout cancelled');
-      }
-    } else {
-      // On native, use Alert
-      Alert.alert(
-        'Logout',
-        'Are you sure you want to logout?',
-        [
-          {
-            text: 'Cancel',
-            style: 'cancel',
-          },
-          {
-            text: 'Logout',
-            style: 'destructive',
-            onPress: performLogout,
-          },
-        ]
-      );
-    }
+    // Logout immediately without confirmation
+    performLogout();
   };
 
   if (isLoading && trays.length === 0) {
@@ -442,7 +429,7 @@ export default function TraySelectionScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       {/* Header with title and logout button */}
       <View style={styles.header}>
         <View style={styles.headerTitleContainer}>
@@ -460,10 +447,17 @@ export default function TraySelectionScreen() {
       </View>
 
       {/* Authentication Status Banner */}
-      <AuthStatusBanner />
+      <View style={styles.contentPadding}>
+        <AuthStatusBanner />
+      </View>
+
+      {/* Test Text */}
+      <View style={[styles.testContainer, styles.contentPadding]}>
+        <Text style={styles.testText}>Test with: 6541-8-005;6541-8-105</Text>
+      </View>
 
       {/* Search Bar */}
-      <View style={styles.searchContainer}>
+      <View style={[styles.searchContainer, styles.contentPadding]}>
         <TextInput
           style={styles.searchInput}
           placeholder="Search trays..."
@@ -476,7 +470,7 @@ export default function TraySelectionScreen() {
 
       {/* Selection Summary */}
       {(selectedTray || selectedInstance || selectedLevel !== null) && (
-        <View style={styles.summaryContainer}>
+        <View style={[styles.summaryContainer, styles.contentPadding]}>
           {selectedTray && (
             <Text style={styles.summaryText}>
               Tray: <Text style={styles.summaryBold}>{selectedTray.name}</Text>
@@ -497,12 +491,12 @@ export default function TraySelectionScreen() {
 
       {/* Tray List */}
       {!showInstances && !showLevels && (
-        <View style={styles.listContainer}>
+        <View style={[styles.listContainer, styles.contentPadding]}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Available Trays ({filteredTrays.length})</Text>
             {isLoading && (
               <View style={styles.loadingIndicator}>
-                <ActivityIndicator size="small" color="#007AFF" />
+                <ActivityIndicator size="small" color="#9333EA" />
                 <Text style={styles.loadingText}>Loading...</Text>
               </View>
             )}
@@ -515,16 +509,6 @@ export default function TraySelectionScreen() {
               </TouchableOpacity>
             )}
           </View>
-          {!isLoading && trays.length === 0 && !error && (
-            <View style={styles.infoBanner}>
-              <Text style={styles.infoText}>
-                ℹ️ No trays loaded yet. This could mean:
-              </Text>
-              <Text style={styles.infoBullet}>• Backend endpoint not implemented</Text>
-              <Text style={styles.infoBullet}>• No trays configured for this client</Text>
-              <Text style={styles.infoBullet}>• API returned empty results</Text>
-            </View>
-          )}
           <FlatList
             data={filteredTrays}
             keyExtractor={(item) => item.id}
@@ -548,22 +532,29 @@ export default function TraySelectionScreen() {
             )}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
-                <Text style={styles.emptyText}>
-                  {isLoading 
-                    ? 'Loading trays...' 
-                    : searchTerm 
-                    ? 'No trays found matching your search' 
-                    : error
-                    ? `Error: ${error}`
-                    : 'No trays available'}
-                </Text>
-                {error && (
-                  <TouchableOpacity
-                    style={styles.retryButtonInline}
-                    onPress={loadTrays}
-                  >
-                    <Text style={styles.retryButtonTextInline}>Retry</Text>
-                  </TouchableOpacity>
+                {isLoading ? (
+                  <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color="#9333EA" />
+                    <Text style={styles.loadingText}>Loading trays...</Text>
+                  </View>
+                ) : (
+                  <>
+                    <Text style={styles.emptyText}>
+                      {searchTerm 
+                        ? 'No trays found matching your search' 
+                        : error
+                        ? `Error: ${error}`
+                        : 'No trays available'}
+                    </Text>
+                    {error && (
+                      <TouchableOpacity
+                        style={styles.retryButtonInline}
+                        onPress={loadTrays}
+                      >
+                        <Text style={styles.retryButtonTextInline}>Retry</Text>
+                      </TouchableOpacity>
+                    )}
+                  </>
                 )}
               </View>
             }
@@ -653,14 +644,16 @@ export default function TraySelectionScreen() {
 
       {/* Continue Button */}
       {selectedTray && (
-        <TouchableOpacity
-          style={styles.continueButton}
-          onPress={handleContinue}
-        >
-          <Text style={styles.continueButtonText}>Continue to Camera</Text>
-        </TouchableOpacity>
+        <View style={styles.contentPadding}>
+          <TouchableOpacity
+            style={styles.continueButton}
+            onPress={handleContinue}
+          >
+            <Text style={styles.continueButtonText}>Continue to Camera</Text>
+          </TouchableOpacity>
+        </View>
       )}
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -668,37 +661,58 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
-    padding: 20,
+  },
+  contentPadding: {
+    paddingHorizontal: 20,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 20,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 20,
   },
   headerTitleContainer: {
     flex: 1,
   },
   title: {
-    fontSize: 28,
+    fontSize: 32,
     fontWeight: 'bold',
     marginBottom: 8,
+    color: '#9333EA',
   },
   subtitle: {
     fontSize: 16,
     color: '#666',
+    fontWeight: '500',
   },
   logoutButton: {
-    backgroundColor: '#d32f2f',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 6,
+    backgroundColor: '#EC4899',
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 8,
     marginLeft: 16,
+    shadowColor: '#EC4899',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 4,
   },
   logoutButtonText: {
     color: '#fff',
     fontSize: 14,
+    fontWeight: '700',
+  },
+  testContainer: {
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  testText: {
+    fontSize: 14,
+    color: '#9333EA',
     fontWeight: '600',
+    textAlign: 'left',
   },
   searchContainer: {
     marginBottom: 16,
@@ -722,8 +736,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   summaryBold: {
-    fontWeight: '600',
-    color: '#1976d2',
+    fontWeight: '700',
+    color: '#9333EA',
   },
   listContainer: {
     flex: 1,
@@ -748,51 +762,43 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 14,
-    color: '#666',
+    color: '#9333EA',
+    fontWeight: '600',
   },
   refreshButton: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: '#e3f2fd',
-    borderRadius: 6,
+    backgroundColor: '#F3E8FF',
+    borderRadius: 8,
   },
   refreshButtonText: {
-    color: '#1976d2',
+    color: '#9333EA',
     fontSize: 14,
+    fontWeight: '700',
+  },
+  loadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+  },
+  loadingText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: '#9333EA',
     fontWeight: '600',
-  },
-  infoBanner: {
-    backgroundColor: '#fff3cd',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 16,
-    borderLeftWidth: 4,
-    borderLeftColor: '#ffc107',
-  },
-  infoText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#856404',
-    marginBottom: 8,
-  },
-  infoBullet: {
-    fontSize: 12,
-    color: '#856404',
-    marginLeft: 8,
-    marginBottom: 4,
   },
   retryButtonInline: {
     marginTop: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    backgroundColor: '#007AFF',
-    borderRadius: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    backgroundColor: '#9333EA',
+    borderRadius: 8,
     alignSelf: 'center',
   },
   retryButtonTextInline: {
     color: '#fff',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   trayItem: {
     flexDirection: 'row',
@@ -806,8 +812,8 @@ const styles = StyleSheet.create({
     borderColor: '#e0e0e0',
   },
   trayItemSelected: {
-    backgroundColor: '#e3f2fd',
-    borderColor: '#1976d2',
+    backgroundColor: '#F3E8FF',
+    borderColor: '#9333EA',
     borderWidth: 2,
   },
   trayItemContent: {
@@ -849,8 +855,8 @@ const styles = StyleSheet.create({
     borderColor: '#e0e0e0',
   },
   levelButtonSelected: {
-    backgroundColor: '#1976d2',
-    borderColor: '#1976d2',
+    backgroundColor: '#9333EA',
+    borderColor: '#9333EA',
   },
   levelButtonText: {
     fontSize: 16,
@@ -882,22 +888,28 @@ const styles = StyleSheet.create({
   },
   backButtonText: {
     fontSize: 16,
-    color: '#007AFF',
-    fontWeight: '600',
+    color: '#9333EA',
+    fontWeight: '700',
   },
   continueButton: {
-    backgroundColor: '#007AFF',
-    paddingVertical: 16,
+    backgroundColor: '#9333EA',
+    paddingVertical: 18,
     paddingHorizontal: 32,
-    borderRadius: 8,
+    borderRadius: 12,
     alignItems: 'center',
     marginTop: 16,
     marginBottom: 20,
+    shadowColor: '#9333EA',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
   },
   continueButtonText: {
     color: '#fff',
     fontSize: 18,
-    fontWeight: '600',
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
   errorContainer: {
     flex: 1,

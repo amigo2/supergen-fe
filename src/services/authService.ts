@@ -206,7 +206,7 @@ export class AuthService {
     const request = new AuthSession.AuthRequest({
       clientId: this.config.clientId,
       // Scopes must match EXACTLY what's configured in Cognito User Pool (order matters)
-      // Mayo: ['email', 'openid', 'phone'] (as configured in Cognito)
+      // Mayo: ['email', 'openid', 'phone'] (as configured in Cognito App Client)
       // GMLX: ['email', 'openid', 'profile'] (as configured in Cognito)
       scopes: client === 'mayo' ? ['email', 'openid', 'phone'] : ['email', 'openid', 'profile'],
       redirectUri,
