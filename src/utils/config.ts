@@ -36,8 +36,9 @@ const getDefaultApiUrl = () => {
     // Default: use localhost (works for simulator/emulator)
     return 'http://localhost:5003';
   }
-  // Production: use env var or default
-  return process.env.EXPO_PUBLIC_API_URL || 'https://api.scalpel.ai';
+  // Production: use env var, Lambda Function URL, or default
+  // Lambda Function URL will be set via environment variable in production
+  return process.env.EXPO_PUBLIC_API_URL || process.env.EXPO_PUBLIC_LAMBDA_FUNCTION_URL || 'https://api.scalpel.ai';
 };
 
 export const APP_CONFIG = {

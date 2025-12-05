@@ -1,8 +1,14 @@
 {
   "expo": {
-    "name": "scalpel-mobile-app",
+    "name": "ScalpelAI",
     "slug": "scalpel-mobile-app",
     "version": "1.0.0",
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e07eaf92-cc5c-435c-bc58-68109b5e301b"
+      }
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -11,26 +17,31 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#8B5CF6"
     },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.scalpel.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "This app needs access to your camera to capture tray images for validation.",
-        "NSLocationWhenInUseUsageDescription": "This app needs access to your location for tray tracking and GPS coordinates."
+        "NSLocationWhenInUseUsageDescription": "This app needs access to your location for tray tracking and GPS coordinates.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "com.scalpel.mobile",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#8B5CF6"
       },
       "permissions": [
         "CAMERA",
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ],
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false
@@ -56,6 +67,7 @@
     ],
     "experiments": {
       "typedRoutes": false
-    }
+    },
+    "owner": "big-chungus"
   }
 }
