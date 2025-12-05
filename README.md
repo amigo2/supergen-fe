@@ -2,9 +2,17 @@
 
 Expo (React Native) mobile application for Scalpel tray validation and data capture workflows.
 
+## 🚀 Live Deployments
+
+**Web Application**: [https://d920m3lizf3s2.cloudfront.net](https://d920m3lizf3s2.cloudfront.net)
+
+**iOS App**: Available via TestFlight (internal testing)
+
+**Backend API**: [https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws/](https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws/)
+
 ## Overview
 
-This is the mobile frontend application for the Scalpel system, built with Expo (React Native) and TypeScript. It supports iOS, Android, and Web platforms.
+This is the mobile frontend application for the Scalpel system, built with Expo (React Native) and TypeScript. It supports iOS, Android, and Web platforms. The app is fully deployed and integrated with the backend API.
 
 ## Technology Stack
 
@@ -113,41 +121,66 @@ npm run web
 
 ## Current Development Status
 
-**Phase 0 & Phase 1** - Ready for Development
+**Phase 0** - ✅ **Completed & Deployed**
 
-### ✅ Completed Setup
-- [x] Expo project initialized with TypeScript
-- [x] Expo Router configured
-- [x] Redux Toolkit store setup
-- [x] NativeWind (Tailwind CSS) configured
-- [x] Project structure created
-- [x] App configuration with permissions
-- [x] All required dependencies installed
+### ✅ Phase 0: Authentication & Basic Setup - COMPLETED
+- [x] Project structure setup (clean, organized)
+- [x] TypeScript configuration
+- [x] State management setup (Redux Toolkit)
+- [x] Navigation setup (Expo Router)
+- [x] Basic UI shell with gradient styling
+- [x] SSO Authentication (Multi-Tenant: Mayo & GMLX)
+- [x] API Client Setup
+- [x] Cognito integration with Hosted UI
+- [x] Token management and secure storage
+- [x] Client selection screen
+- [x] Tray listing and search
+- [x] Web deployment to S3/CloudFront
+- [x] iOS deployment via EAS/TestFlight
 
-### Phase 0: Authentication & Basic Setup (Next Steps)
-- [ ] Project structure setup (clean, organized) ✅
-- [ ] TypeScript configuration ✅
-- [ ] State management setup (Redux Toolkit) ✅
-- [ ] Navigation setup (Expo Router) ✅
-- [ ] Basic UI shell
-- [ ] SSO Authentication (Multi-Tenant: Mayo & GMLX)
-- [ ] API Client Setup
-
-### Phase 1: Spot Check Workflow
-- [ ] Camera Integration (Network-adaptive resolution)
-- [ ] Tray Selection UI
-- [ ] Validation Workflow UI
+### 🚧 Phase 1: Spot Check Workflow - In Progress
+- [x] Camera Integration (Network-adaptive resolution)
+- [x] Tray Selection UI
+- [ ] Validation Workflow UI (partial)
 - [ ] Results Submission
 - [ ] Network & Offline Handling
 
+### Deployment Status
+- ✅ **Web**: Deployed to S3/CloudFront at `https://d920m3lizf3s2.cloudfront.net`
+- ✅ **iOS**: Deployed to TestFlight via EAS
+- ✅ **Backend Integration**: Connected to Lambda Function URL
+- ✅ **Authentication**: Working with Mayo Cognito User Pool
+
 ## Documentation
 
+- **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Web deployment guide (S3/CloudFront)
+- **[EAS_IOS_DEPLOYMENT.md](./EAS_IOS_DEPLOYMENT.md)** - iOS deployment guide (EAS/TestFlight)
 - **[COGNITO_AUTHENTICATION_ARCHITECTURE.md](../DOCUMENTATION/COGNITO_AUTHENTICATION_ARCHITECTURE.md)** - Complete guide to Cognito authentication flow (Frontend & Backend)
 - **[MOBILE_EXECUTION_PLAN.md](../DOCUMENTATION/MOBILE_EXECUTION_PLAN.md)** - Detailed development phases and requirements
 
 ## Backend Integration
 
-The mobile app integrates with the `scalpel-backend-mobile` API service. See [scalpel-backend-mobile/README.md](../scalpel-backend-mobile/README.md) for backend details.
+The mobile app integrates with the `scalpel-backend-mobile` API service deployed on AWS Lambda.
+
+**Backend API**: [https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws/](https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws/)
+
+**API Documentation**: 
+- [Swagger UI](https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws/docs)
+- [ReDoc](https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws/redoc)
+
+See [scalpel-backend-mobile/README.md](../scalpel-backend-mobile/README.md) for complete backend documentation.
+
+### Environment Configuration
+
+The app automatically connects to:
+- **Development**: Local backend at `http://localhost:5003` (when running locally)
+- **Production**: Lambda Function URL (configured via environment variables)
+
+Environment variables are set during build:
+- `EXPO_PUBLIC_API_URL` - Backend API URL
+- `EXPO_PUBLIC_LAMBDA_FUNCTION_URL` - Lambda Function URL (production)
+- `EXPO_PUBLIC_MAYO_USER_POOL_ID` - Mayo Cognito User Pool ID
+- `EXPO_PUBLIC_MAYO_CLIENT_ID` - Mayo Cognito App Client ID
 
 ## Key Features (Planned)
 
@@ -166,9 +199,43 @@ The mobile app integrates with the `scalpel-backend-mobile` API service. See [sc
 - **Offline Queue**: Uses `@react-native-async-storage/async-storage` for offline storage
 - **Token Storage**: Uses `expo-secure-store` for secure token persistence (30-day refresh tokens)
 
+## Deployment
+
+### Web Deployment
+
+The web version is deployed to AWS S3 and CloudFront:
+
+```bash
+# Build web version
+./build-web.sh
+
+# Deploy to S3/CloudFront
+./deploy-web.sh
+```
+
+**Deployed URL**: [https://d920m3lizf3s2.cloudfront.net](https://d920m3lizf3s2.cloudfront.net)
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for detailed deployment instructions.
+
+### iOS Deployment
+
+The iOS app is deployed via EAS (Expo Application Services) to TestFlight:
+
+```bash
+# Build for TestFlight
+eas build --platform ios --profile preview
+
+# Submit to App Store (after build)
+eas submit --platform ios --latest
+```
+
+See [EAS_IOS_DEPLOYMENT.md](./EAS_IOS_DEPLOYMENT.md) for detailed iOS deployment instructions.
+
 ## Notes
 
 - Project uses `--legacy-peer-deps` for npm installs due to React 19 compatibility
 - NativeWind v4 is configured with Metro bundler
 - Expo Router uses file-based routing in the `app/` directory
+- App name: **ScalpelAI** (configured in `app.json`)
+- Logo: Uses `ScalpelAI_logo.png` for app icon and splash screen
 
