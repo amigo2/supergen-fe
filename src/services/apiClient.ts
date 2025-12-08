@@ -12,6 +12,8 @@ export interface ApiError {
 class ApiClient {
   private baseURL: string;
   private getAuthToken: (() => string | null) | null = null;
+  private networkCheckCache: { isConnected: boolean; timestamp: number } | null = null;
+  private readonly NETWORK_CHECK_CACHE_TTL = 5000; // Cache network check for 5 seconds
 
   constructor(baseURL: string) {
     this.baseURL = baseURL;
@@ -22,15 +24,23 @@ class ApiClient {
   }
 
   private async checkNetwork(): Promise<boolean> {
+    // Cache network check to avoid checking on every request
+    const now = Date.now();
+    if (this.networkCheckCache && (now - this.networkCheckCache.timestamp) < this.NETWORK_CHECK_CACHE_TTL) {
+      return this.networkCheckCache.isConnected;
+    }
+    
     const state = await NetInfo.fetch();
-    return state.isConnected ?? false;
+    const isConnected = state.isConnected ?? false;
+    this.networkCheckCache = { isConnected, timestamp: now };
+    return isConnected;
   }
 
   private async request<T>(
     endpoint: string,
     options: RequestInit = {}
   ): Promise<T> {
-    // Check network connectivity
+    // Check network connectivity (cached to reduce latency)
     const isConnected = await this.checkNetwork();
     if (!isConnected) {
       throw {
@@ -66,10 +76,17 @@ class ApiClient {
     });
     
     try {
+      // Add timeout to prevent hanging requests (30 seconds)
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      
       const response = await fetch(url, {
         ...options,
         headers,
+        signal: controller.signal,
       });
+      
+      clearTimeout(timeoutId);
       
       console.log(`🔵 [API] Response: ${response.status} ${response.statusText}`, {
         url,

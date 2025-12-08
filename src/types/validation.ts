@@ -7,6 +7,9 @@ export interface Tray {
   manufacturer?: string;
   description?: string;
   imageUrl?: string;
+  levels?: Record<string, any>; // Levels object with keys like "0", "1", "2"
+  floating_instruments?: Record<string, any>;
+  reference_path?: string;
 }
 
 export interface TrayInstance {
