@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import * as React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, Platform, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, Platform, Image, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAppDispatch } from '../../src/hooks/useAppDispatch';
 import { useAppSelector } from '../../src/hooks/useAppSelector';
 import { trayService, TrayListResponse } from '../../src/services/trayService';
@@ -21,6 +21,7 @@ import { authService } from '../../src/services/authService';
 import { Tray, TrayInstance } from '../../src/types/validation';
 import LoadingScreen from '../../src/components/LoadingScreen';
 import ErrorScreen from '../../src/components/ErrorScreen';
+import TestValidationCard from '../../src/components/TestValidationCard';
 import { APP_CONFIG } from '../../src/utils/config';
 
 /**
@@ -35,6 +36,7 @@ import { APP_CONFIG } from '../../src/utils/config';
  */
 export default function TraySelectionScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams();
   const dispatch = useAppDispatch();
   const { selectedClient, isAuthenticated, user, overrideMode } = useAppSelector((state) => state.auth);
   const {
@@ -286,6 +288,41 @@ export default function TraySelectionScreen() {
     }
   }, [showLevels, selectedTray?.id, levelImageUrls, loadingImages, selectedClient, isAuthenticated, overrideMode]);
 
+  // Handle barcode from scanner
+  useEffect(() => {
+    if (params.barcode && typeof params.barcode === 'string' && selectedClient && isAuthenticated && !overrideMode) {
+      const barcodeValue = params.barcode.trim();
+      console.log('📷 [TraySelection] Barcode received:', barcodeValue);
+      
+      // Set the search term and trigger search
+      setLocalSearchTerm(barcodeValue);
+      dispatch(setSearchTerm(barcodeValue));
+      
+      // Search for the tray
+      loadTrays(barcodeValue).then(() => {
+        // After search completes, try to auto-select the tray if found
+        setTimeout(() => {
+          // Use filteredTrays from Redux state (updated after search)
+          const currentTrays = filteredTrays.length > 0 ? filteredTrays : trays;
+          const foundTray = currentTrays.find(t => 
+            t.id === barcodeValue || 
+            t.id.includes(barcodeValue) || 
+            barcodeValue.includes(t.id) ||
+            t.name?.toLowerCase().includes(barcodeValue.toLowerCase())
+          );
+          
+          if (foundTray && !selectedTray) {
+            console.log('✅ [TraySelection] Auto-selecting tray from barcode:', foundTray.id);
+            handleTraySelect(foundTray);
+          }
+        }, 500);
+      });
+      
+      // Clear the barcode param to avoid re-triggering
+      router.setParams({ barcode: undefined });
+    }
+  }, [params.barcode, selectedClient, isAuthenticated, overrideMode]);
+
   // Debounce search and trigger API call
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -312,16 +349,51 @@ export default function TraySelectionScreen() {
     const searchTermStr = typeof searchTerm === 'string' ? searchTerm : undefined;
 
     try {
+      // Check token expiration before making API call
+      const stored = await authService.getStoredTokens();
+      if (!stored || !stored.tokens) {
+        console.warn('⚠️ [TraySelection] No stored tokens found');
+        dispatch(setError('Please log in again. Your session has expired.'));
+        Alert.alert(
+          'Session Expired',
+          'Your session has expired. Please log in again.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                dispatch(logout());
+                router.push('/client-selection');
+              },
+            },
+          ]
+        );
+        return;
+      }
+
+      // Check if tokens are expired
+      if (Date.now() >= stored.tokens.expiresAt) {
+        console.warn('⚠️ [TraySelection] Tokens expired');
+        dispatch(setError('Your session has expired. Please log in again.'));
+        Alert.alert(
+          'Session Expired',
+          'Your session has expired. Please log in again.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                dispatch(logout());
+                router.push('/client-selection');
+              },
+            },
+          ]
+        );
+        return;
+      }
+
       let response: TrayListResponse;
       
       // Get id_token for Lambda/API Gateway authentication (if available)
-      let idToken: string | undefined;
-      try {
-        const stored = await authService.getStoredTokens();
-        idToken = stored?.tokens?.idToken;
-      } catch (err) {
-        console.warn('⚠️ [TraySelection] Could not get id_token:', err);
-      }
+      const idToken = stored.tokens.idToken;
       
       if (searchTermStr && searchTermStr.trim()) {
         // Use search API when search term is provided
@@ -374,7 +446,21 @@ export default function TraySelectionScreen() {
       // Provide more detailed error messages
       let detailedMessage = errorMessage;
       if (statusCode === 401) {
-        detailedMessage = 'Authentication failed. Please check your token.';
+        detailedMessage = 'Your session has expired. Please log in again.';
+        // Show alert for 401 errors
+        Alert.alert(
+          'Session Expired',
+          'Your session has expired. Please log in again.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                dispatch(logout());
+                router.push('/client-selection');
+              },
+            },
+          ]
+        );
       } else if (statusCode === 404) {
         detailedMessage = 'Tray endpoint not found. Backend may not be deployed yet.';
       } else if (statusCode === 500) {
@@ -546,8 +632,14 @@ export default function TraySelectionScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header with title and logout button */}
-      <View style={styles.header}>
+      <ScrollView 
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollViewContent}
+        showsVerticalScrollIndicator={true}
+        bounces={Platform.OS !== 'web'}
+      >
+        {/* Header with title and logout button */}
+        <View style={styles.header}>
         <View style={styles.headerTitleContainer}>
           <Text style={styles.title}>
             {showLevels ? 'Select Level' : showInstances ? 'Select Instance' : 'Select Tray'}
@@ -603,6 +695,11 @@ export default function TraySelectionScreen() {
         </View>
       )}
 
+      {/* Test Validation Card - Only show when viewing tray list */}
+      {!showInstances && !showLevels && (
+        <TestValidationCard selectedClient={selectedClient || undefined} />
+      )}
+
       {/* Selection Summary - Only show when viewing tray list */}
       {!showInstances && !showLevels && (selectedTray || selectedInstance || selectedLevel !== null) && (
         <View style={[styles.summaryContainer, styles.contentPadding]}>
@@ -631,8 +728,8 @@ export default function TraySelectionScreen() {
             <Text style={styles.sectionTitle}>Available Trays ({filteredTrays.length})</Text>
             {isLoading && (
               <View style={styles.loadingIndicator}>
-                <ActivityIndicator size="small" color="#9333EA" />
-                <Text style={styles.loadingText}>Loading...</Text>
+                <ActivityIndicator size="large" color="#9333EA" />
+                <Text style={styles.loadingText}>Loading trays...</Text>
               </View>
             )}
             {!isLoading && trays.length > 0 && (
@@ -876,11 +973,7 @@ export default function TraySelectionScreen() {
                     }
                   }
                   
-                  // If we have an S3 path but no URL yet, fetch it
-                  const needsFetch = !imageUrl && (item.levelData?.reference_path?.startsWith('s3://') || 
-                                                   selectedTray.reference_path?.startsWith('s3://'));
-                  
-                  // Use a state to track if we're fetching this image
+                  // Check if this image is currently loading
                   const isFetching = loadingImages[item.level.toString()];
                   
                   return (
@@ -892,7 +985,12 @@ export default function TraySelectionScreen() {
                       onPress={() => handleLevelSelect(item.level)}
                       activeOpacity={0.8}
                     >
-                      {imageUrl ? (
+                      {isFetching ? (
+                        <View style={styles.levelCardLoading}>
+                          <ActivityIndicator size="large" color="#9333EA" />
+                          <Text style={styles.levelCardLoadingText}>Loading image...</Text>
+                        </View>
+                      ) : imageUrl ? (
                         <Image
                           source={{ uri: imageUrl }}
                           style={styles.levelCardImage}
@@ -947,6 +1045,7 @@ export default function TraySelectionScreen() {
           </TouchableOpacity>
         </View>
       )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -955,6 +1054,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollViewContent: {
+    paddingBottom: 20, // Extra padding at bottom to ensure content is fully visible
+    ...(Platform.OS === 'web' ? {
+      minHeight: '100%',
+    } : {}),
   },
   contentPadding: {
     paddingHorizontal: 20,
@@ -1202,6 +1310,19 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     position: 'absolute',
+  },
+  levelCardLoading: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#f5f5f5',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  levelCardLoadingText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: '#9333EA',
+    fontWeight: '600',
   },
   levelCardPlaceholder: {
     width: '100%',

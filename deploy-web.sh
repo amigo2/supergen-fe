@@ -33,6 +33,27 @@ if ! command -v aws &> /dev/null; then
   exit 1
 fi
 
+# Check AWS credentials
+echo -e "${YELLOW}Checking AWS credentials...${NC}"
+
+# Use scalpel-dev-admin profile by default if AWS_PROFILE is not set
+if [ -z "$AWS_PROFILE" ]; then
+    export AWS_PROFILE=scalpel-dev-admin
+    echo -e "${YELLOW}Using default profile: scalpel-dev-admin${NC}"
+    echo -e "${YELLOW}To use a different profile, set AWS_PROFILE before running this script${NC}"
+fi
+
+if ! aws sts get-caller-identity &>/dev/null; then
+    echo -e "${RED}Error: AWS credentials not configured${NC}"
+    echo -e "${YELLOW}Please login with: aws sso login --profile scalpel-dev-admin${NC}"
+    echo -e "${YELLOW}Or use alias: aws-scalpel-dev-admin${NC}"
+    exit 1
+fi
+
+AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
+echo -e "${GREEN}AWS Account: ${AWS_ACCOUNT_ID}${NC}"
+echo ""
+
 # Check if bucket exists
 if ! aws s3 ls "s3://${BUCKET_NAME}" 2>&1 > /dev/null; then
   echo -e "${YELLOW}⚠️  Bucket '${BUCKET_NAME}' does not exist.${NC}"
@@ -67,6 +88,24 @@ if [ -d "${BUILD_DIR}" ]; then
     --exclude "*" \
     --include "*.json" \
     --cache-control "public, max-age=3600"
+fi
+
+# Optional: Invalidate CloudFront cache
+echo ""
+echo -e "${YELLOW}Checking for CloudFront distribution...${NC}"
+CLOUDFRONT_DIST_ID=$(cd ../scalpel-backend-mobile/infra && terraform output -raw frontend_cloudfront_distribution_id 2>/dev/null || echo "")
+
+if [ -n "$CLOUDFRONT_DIST_ID" ]; then
+  echo -e "${GREEN}Invalidating CloudFront cache...${NC}"
+  aws cloudfront create-invalidation \
+    --distribution-id "$CLOUDFRONT_DIST_ID" \
+    --paths "/*" \
+    --region "${REGION}" \
+    --output json > /dev/null 2>&1 || echo -e "${YELLOW}⚠️  Could not invalidate CloudFront cache (distribution may not exist yet)${NC}"
+  echo -e "${GREEN}✓ CloudFront cache invalidation initiated${NC}"
+else
+  echo -e "${YELLOW}⚠️  CloudFront distribution ID not found. Skipping cache invalidation.${NC}"
+  echo "   Run 'terraform output frontend_cloudfront_distribution_id' to get the distribution ID"
 fi
 
 echo ""

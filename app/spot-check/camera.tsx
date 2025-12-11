@@ -1,8 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { useRouter } from 'expo-router';
+import { useAppDispatch } from '../../src/hooks/useAppDispatch';
 import { processCapturedImage, getNetworkType, getOptimalResolution } from '../../src/utils/imageUtils';
+import { setImage } from '../../src/stores/validationSlice';
 import LoadingScreen from '../../src/components/LoadingScreen';
 
 /**
@@ -17,6 +20,7 @@ import LoadingScreen from '../../src/components/LoadingScreen';
  */
 export default function CameraScreen() {
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const [facing, setFacing] = useState<CameraType>('back');
   const [permission, requestPermission] = useCameraPermissions();
   const [isCapturing, setIsCapturing] = useState(false);
@@ -26,6 +30,24 @@ export default function CameraScreen() {
   useEffect(() => {
     // Get network type for adaptive resolution
     getNetworkType().then(setNetworkType);
+
+    // Lock screen orientation to landscape (horizontal)
+    const lockOrientation = async () => {
+      try {
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+      } catch (error) {
+        console.warn('Failed to lock orientation:', error);
+      }
+    };
+
+    lockOrientation();
+
+    // Unlock orientation when component unmounts
+    return () => {
+      ScreenOrientation.unlockAsync().catch((error) => {
+        console.warn('Failed to unlock orientation:', error);
+      });
+    };
   }, []);
 
   const handleCapture = async () => {
@@ -71,19 +93,16 @@ export default function CameraScreen() {
         useAsyncEndpoint: processed.shouldUseAsyncEndpoint,
       });
 
-      // Navigate to validation screen with captured image
-      // TODO: Pass image data via route params or Redux store
-      router.push({
-        pathname: '/spot-check/validate',
-        params: {
-          imageUri: processed.uri,
-          imageBase64: processed.base64.substring(0, 100) + '...', // Truncate for params
-          width: processed.width.toString(),
-          height: processed.height.toString(),
-          size: processed.size.toString(),
-          useAsyncEndpoint: processed.shouldUseAsyncEndpoint.toString(),
-        },
-      });
+      // Store image in Redux
+      dispatch(setImage({
+        uri: processed.uri,
+        base64: processed.base64,
+        width: processed.width,
+        height: processed.height,
+      }));
+
+      // Navigate to scanning progress screen (new intermediate screen)
+      router.push('/spot-check/scanning');
     } catch (error) {
       console.error('Camera capture error:', error);
       Alert.alert(
@@ -150,23 +169,33 @@ export default function CameraScreen() {
         </View>
 
         <View style={styles.footer}>
+          {/* Cancel button (left) */}
           <TouchableOpacity
-            style={styles.flipButton}
-            onPress={toggleCameraFacing}
-          >
-            <Text style={styles.flipButtonText}>🔄 Flip</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.captureButton, isCapturing && styles.captureButtonDisabled]}
-            onPress={handleCapture}
+            style={styles.cancelButton}
+            onPress={() => router.back()}
             disabled={isCapturing}
           >
-            <View style={styles.captureButtonInner} />
+            <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
 
-          <View style={styles.placeholder} />
+          {/* Align & Scan button (right, teal/green) */}
+          <TouchableOpacity
+            style={[styles.alignScanButton, isCapturing && styles.alignScanButtonDisabled]}
+            onPress={handleCapture}
+            disabled={isCapturing}
+            // Note: No orientation check - allows capture at any angle (unlike Android app)
+          >
+            <Text style={styles.alignScanButtonText}>
+              {isCapturing ? 'Processing...' : 'Align & Scan'}
+            </Text>
+          </TouchableOpacity>
         </View>
+      </View>
+
+      {/* Green rectangular guide overlay - similar to Android app */}
+      <View style={styles.guideOverlay}>
+        <View style={styles.guideFrame} />
+        <Text style={styles.guideText}>Align tray with guide before you proceed</Text>
       </View>
 
       {isCapturing && (
@@ -225,43 +254,78 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
     alignItems: 'center',
     padding: 20,
     paddingBottom: Platform.OS === 'ios' ? 40 : 20,
   },
-  flipButton: {
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    paddingVertical: 12,
-    paddingHorizontal: 20,
+  cancelButton: {
+    backgroundColor: 'rgba(102, 102, 102, 0.8)', // Dark gray
+    paddingVertical: 14,
+    paddingHorizontal: 24,
     borderRadius: 8,
+    minWidth: 100,
+    alignItems: 'center',
   },
-  flipButtonText: {
+  cancelButtonText: {
     color: '#fff',
     fontSize: 16,
+    fontWeight: '600',
   },
-  captureButton: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#fff',
-    borderWidth: 4,
-    borderColor: '#007AFF',
+  alignScanButton: {
+    backgroundColor: '#00CED1', // Teal/green (matching reference images)
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    borderRadius: 8,
+    minWidth: 140,
+    alignItems: 'center',
+    shadowColor: '#00CED1',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  alignScanButtonDisabled: {
+    opacity: 0.6,
+  },
+  alignScanButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  guideOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     justifyContent: 'center',
     alignItems: 'center',
-    marginHorizontal: 40,
+    pointerEvents: 'none', // Allow touches to pass through
   },
-  captureButtonDisabled: {
-    opacity: 0.5,
+  guideFrame: {
+    // Use height-based sizing to match Android's fillMaxSize behavior
+    // In landscape, constrain by height to ensure it fits on screen
+    height: '70%', // Smaller height to make guide frame smaller
+    aspectRatio: 3 / 2, // 3:2 landscape aspect ratio (matches Android app)
+    borderWidth: 3,
+    borderColor: 'rgba(0, 255, 0, 0.8)', // Green with 80% opacity
+    borderRadius: 8,
+    backgroundColor: 'transparent',
+    maxWidth: '90%', // Ensure it doesn't exceed screen width
   },
-  captureButtonInner: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#007AFF',
-  },
-  placeholder: {
-    width: 80,
+  guideText: {
+    position: 'absolute',
+    bottom: 120, // Position above the capture button
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginHorizontal: 20,
   },
   capturingOverlay: {
     position: 'absolute',

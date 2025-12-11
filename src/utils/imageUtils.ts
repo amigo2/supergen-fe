@@ -1,5 +1,6 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
 
 /**
  * Image utilities for Phase 1
@@ -158,13 +159,18 @@ async function imageToBase64(uri: string): Promise<string> {
       reader.readAsDataURL(blob);
     });
   } else {
-    // For native, use FileSystem legacy API (readAsStringAsync is deprecated in new API)
-    const FileSystem = await import('expo-file-system/legacy');
-    // Use string literal 'base64' as encoding
-    const base64 = await FileSystem.readAsStringAsync(uri, {
-      encoding: 'base64' as any,
-    });
-    return base64;
+    // For native, use expo-file-system
+    try {
+      // In expo-file-system v19, encoding is specified as a string literal
+      // The API accepts 'utf8' or 'base64' as string values
+      const base64 = await FileSystem.readAsStringAsync(uri, {
+        encoding: 'base64',
+      } as any);
+      return base64;
+    } catch (error) {
+      console.error('Failed to read file as base64:', error);
+      throw new Error('Failed to convert image to base64');
+    }
   }
 }
 

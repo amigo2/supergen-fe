@@ -9,22 +9,9 @@ function cleanEnvVar(value: string | undefined): string {
 
 // Default to local backend for development, remote for production
 const getDefaultApiUrl = () => {
-  // In development mode, prioritize local backend (override env var if it's remote)
+  // Always default to localhost in development
   if (__DEV__) {
-    const envUrl = process.env.EXPO_PUBLIC_API_URL;
-    
-    // If env var is explicitly set, use it (allows overriding with local IP for physical devices)
-    if (envUrl && !envUrl.includes('scalpelapps.com') && !envUrl.includes('scalpel.ai')) {
-      return envUrl;
-    }
-    
-    // If env var is set to a remote URL in dev, use localhost instead
-    if (envUrl && (envUrl.includes('scalpelapps.com') || envUrl.includes('scalpel.ai'))) {
-      console.log('🔵 [Config] Development mode: Overriding remote API URL with localhost');
-      return 'http://localhost:5003';
-    }
-    
-    // Check if we have a local IP override for physical device testing
+    // Check if we have a local IP override for physical device testing (highest priority)
     // For physical devices, use your Mac's local IP instead of localhost
     // Set EXPO_PUBLIC_LOCAL_IP to your Mac's IP (e.g., 192.168.1.131)
     const localIp = process.env.EXPO_PUBLIC_LOCAL_IP;
@@ -33,7 +20,15 @@ const getDefaultApiUrl = () => {
       return `http://${localIp}:5003`;
     }
     
+    // Check for explicit API URL (only if LOCAL_IP is not set)
+    const envUrl = process.env.EXPO_PUBLIC_API_URL;
+    if (envUrl) {
+      console.log('🔵 [Config] Using API URL from env var:', envUrl);
+      return envUrl;
+    }
+    
     // Default: use localhost (works for simulator/emulator)
+    console.log('🔵 [Config] Using default localhost API URL');
     return 'http://localhost:5003';
   }
   // Production: use env var, Lambda Function URL, or default
@@ -41,8 +36,41 @@ const getDefaultApiUrl = () => {
   return process.env.EXPO_PUBLIC_API_URL || process.env.EXPO_PUBLIC_LAMBDA_FUNCTION_URL || 'https://api.scalpel.ai';
 };
 
+// Get ML Lambda URL (for validation endpoints) - defaults to local ML service in dev
+const getMlApiUrl = () => {
+  // In development, prioritize local IP override, then localhost
+  if (__DEV__) {
+    // Check if we have a local IP override for physical device testing (highest priority)
+    const localIp = process.env.EXPO_PUBLIC_LOCAL_IP;
+    if (localIp) {
+      console.log('🔵 [Config] Using local IP for ML service:', localIp);
+      return `http://${localIp}:5004`;
+    }
+    
+    // Check for explicit ML API URL (only if LOCAL_IP is not set)
+    const envUrl = process.env.EXPO_PUBLIC_ML_API_URL;
+    if (envUrl) {
+      console.log('🔵 [Config] Using ML API URL from env var:', envUrl);
+      return envUrl;
+    }
+    
+    // Default: use localhost ML service (port 5004)
+    console.log('🔵 [Config] Using default localhost ML API URL');
+    return 'http://localhost:5004';
+  }
+  
+  // Production: use env var, Lambda Function URL, or fallback to API URL
+  const mlUrl = process.env.EXPO_PUBLIC_ML_API_URL || process.env.EXPO_PUBLIC_ML_LAMBDA_FUNCTION_URL;
+  if (mlUrl) {
+    return mlUrl;
+  }
+  // Fallback to regular API URL (if ML endpoints are on same Lambda)
+  return getDefaultApiUrl();
+};
+
 export const APP_CONFIG = {
   apiBaseUrl: getDefaultApiUrl(),
+  mlApiBaseUrl: getMlApiUrl(), // ML Lambda URL for validation endpoints
   
   // Cognito configurations will be set via environment variables
   // All values are cleaned to remove any whitespace
@@ -65,6 +93,7 @@ export const APP_CONFIG = {
 // Debug: Log environment variable loading (only in development)
 if (__DEV__) {
   console.log('🔵 [Config] API Base URL:', APP_CONFIG.apiBaseUrl);
+  console.log('🔵 [Config] ML API Base URL:', APP_CONFIG.mlApiBaseUrl);
   console.log('🔵 [Config] Environment variables loaded:', {
     mayo: {
       hasUserPoolId: !!APP_CONFIG.cognito.mayo.userPoolId,

@@ -1,11 +1,13 @@
 import { configureStore } from '@reduxjs/toolkit';
 import authReducer from './authSlice';
 import trayReducer from './traySlice';
+import validationReducer from './validationSlice';
 
 export const store = configureStore({
   reducer: {
     auth: authReducer,
     tray: trayReducer,
+    validation: validationReducer,
   },
 });
 

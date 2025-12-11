@@ -8,8 +8,8 @@
 import { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 
 export default function BarcodeScannerScreen() {
   const router = useRouter();
@@ -34,24 +34,15 @@ export default function BarcodeScannerScreen() {
     if (scanned) return; // Prevent multiple scans
     
     setScanned(true);
-    console.log('📷 [BarcodeScanner] Scanned:', { type, data });
+    const barcodeData = data.trim();
+    console.log('📷 [BarcodeScanner] Scanned:', { type, data: barcodeData });
     
-    // TODO: Implement barcode scanning functionality
-    // For now, just show an alert
-    Alert.alert(
-      'Barcode Scanned',
-      `Type: ${type}\nData: ${data}`,
-      [
-        {
-          text: 'Scan Again',
-          onPress: () => setScanned(false),
-        },
-        {
-          text: 'Close',
-          onPress: () => router.back(),
-        },
-      ]
-    );
+    // Navigate back to tray selection with the scanned barcode
+    // The tray selection screen will handle searching and selecting the tray
+    router.push({
+      pathname: '/spot-check/tray-selection',
+      params: { barcode: barcodeData },
+    });
   };
 
   const handleClose = () => {
@@ -110,7 +101,7 @@ export default function BarcodeScannerScreen() {
       <View style={styles.cameraContainer}>
         <CameraView
           style={styles.camera}
-          facing={CameraType.back}
+          facing="back"
           onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
           barcodeScannerSettings={{
             barcodeTypes: [

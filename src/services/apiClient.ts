@@ -2,6 +2,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { APP_CONFIG } from '../utils/config';
 
 const API_BASE_URL = APP_CONFIG.apiBaseUrl;
+const ML_API_BASE_URL = APP_CONFIG.mlApiBaseUrl;
 
 export interface ApiError {
   message: string;
@@ -66,7 +67,10 @@ class ApiClient {
       console.warn(`⚠️ [API] No token available for request to ${endpoint}`);
     }
 
-    const url = `${this.baseURL}${endpoint}`;
+    // Remove trailing slash from baseURL and leading slash from endpoint to avoid double slashes
+    const base = this.baseURL.replace(/\/+$/, ''); // Remove trailing slashes
+    const path = endpoint.replace(/^\/+/, '/'); // Ensure single leading slash
+    const url = `${base}${path}`;
     
     // Log request details for debugging
     console.log(`🔵 [API] ${options.method || 'GET'} ${url}`, {
@@ -113,10 +117,16 @@ class ApiClient {
         } as ApiError;
       }
 
-      // Handle empty responses
+      // Handle different content types
       const contentType = response.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
         return await response.json();
+      }
+      
+      // Handle text/plain (streaming responses from validation endpoint)
+      if (contentType && contentType.includes('text/plain')) {
+        const text = await response.text();
+        return text as T;
       }
       
       return {} as T;
@@ -157,4 +167,7 @@ class ApiClient {
 }
 
 export const apiClient = new ApiClient(API_BASE_URL);
+// ML API client for validation endpoints (they're on ML Lambda)
+export const mlApiClient = new ApiClient(ML_API_BASE_URL);
+export { ApiClient }; // Export class for creating custom instances
 

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { apiClient } from '../services/apiClient';
+import { apiClient, mlApiClient } from '../services/apiClient';
 import { useAppSelector } from './useAppSelector';
 
 /**
@@ -17,7 +17,7 @@ export function useApiClient() {
       overrideMode,
     });
     
-    apiClient.setAuthTokenGetter(() => {
+    const tokenGetter = () => {
       const token = tokens?.accessToken || null;
       console.log('🔵 [useApiClient] Token getter called', {
         hasToken: !!token,
@@ -27,7 +27,11 @@ export function useApiClient() {
       // Some endpoints (like /api/v2/trays) require authentication
       // Override mode bypasses login UI but still needs tokens for protected endpoints
       return token;
-    });
+    };
+    
+    // Set auth token getter for both API clients
+    apiClient.setAuthTokenGetter(tokenGetter);
+    mlApiClient.setAuthTokenGetter(tokenGetter);
   }, [tokens, overrideMode]);
 }
 
