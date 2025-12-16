@@ -49,6 +49,11 @@ export interface ValidationRunResponse {
       };
       normalised_polygon: Array<[number, number]>;
     }>;
+    // Image dimensions used by backend for normalization (CRITICAL for polygon rendering)
+    image_dimensions?: {
+      width: number;
+      height: number;
+    };
   };
 }
 
@@ -96,7 +101,8 @@ function transformValidationResults(rawResults: any): ValidationRunResponse['val
     const missing: any[] = [];
 
     rawResults.forEach((item: any, index: number) => {
-      if (!item || !item.uuid) {
+      // For debugging: allow items without uuid (they might have slot_index instead)
+      if (!item) {
         console.warn(`⚠️ [transformValidationResults] Invalid item at index ${index}:`, item);
         return;
       }
@@ -104,12 +110,17 @@ function transformValidationResults(rawResults: any): ValidationRunResponse['val
       // Extract polygon - backend uses normalised_polygon (normalized 0-1 coordinates)
       const normalised_polygon = item.normalised_polygon || item.polygon;
       
+      // For debugging: log polygon info
+      if (!normalised_polygon || normalised_polygon.length === 0) {
+        console.log(`🔵 [transformValidationResults] Slot ${item.slot_index}: No polygon data`);
+      }
+      
       const instrument = {
-        uuid: item.uuid,
-        name: item.name || item.uuid, // Add name if available
+        uuid: item.uuid || `slot-${item.slot_index}`, // Use slot_index as fallback uuid for debugging
+        name: item.name || item.uuid || `Slot ${item.slot_index}`, // Add name if available
         slot_index: item.slot_index,
-        normalised_polygon: normalised_polygon, // Keep normalized coordinates (0-1 range)
-        polygon: normalised_polygon, // Alias for compatibility
+        normalised_polygon: normalised_polygon || [], // Keep normalized coordinates (0-1 range), allow empty for debugging
+        polygon: normalised_polygon || [], // Alias for compatibility
         setting: item.setting,
         confidence: item.confidence,
       };
@@ -152,6 +163,7 @@ function transformValidationResults(rawResults: any): ValidationRunResponse['val
       detected_instruments: detected,
       missing_instruments: missing,
       raw_results: rawResults, // Keep raw results array for polygon extraction (same as tray_builder)
+      // Note: image_dimensions will be added by runValidation after this transformation
     };
   }
 
@@ -243,11 +255,31 @@ export class ValidationService {
       console.log('🔵 [ValidationService] Raw response (first 1000 chars):', 
         typeof response === 'string' ? response.substring(0, 1000) : JSON.stringify(response).substring(0, 1000));
       
+      // Extract image dimensions from response (if provided by backend)
+      let imageDimensions: { width: number; height: number } | null = null;
+      
       if (typeof response === 'string') {
         // Response is a string (streaming format from /compat endpoint)
-        // Format: "0:10\n1:10\n...\n10:10\n[{...results array...}]\n"
+        // Format: "0:10\n1:10\n...\n10:10\nIMAGE_DIMENSIONS:width:height\n[{...results array...}]\n"
         const lines = response.split('\n').filter(line => line.trim());
         console.log('🔵 [ValidationService] Parsed lines:', lines.length);
+        
+        // Extract image dimensions from metadata line
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('IMAGE_DIMENSIONS:')) {
+            const parts = trimmed.substring('IMAGE_DIMENSIONS:'.length).split(':');
+            if (parts.length === 2) {
+              const width = parseInt(parts[0], 10);
+              const height = parseInt(parts[1], 10);
+              if (!isNaN(width) && !isNaN(height) && width > 0 && height > 0) {
+                imageDimensions = { width, height };
+                console.log('✅ [ValidationService] Extracted image dimensions from backend:', imageDimensions);
+                break;
+              }
+            }
+          }
+        }
         
         // Find the last line that is a JSON array (the results)
         // tray_builder does the same - finds the last JSON line
@@ -256,6 +288,11 @@ export class ValidationService {
           
           // Skip progress lines (e.g., "0:10", "1:10", "10:10")
           if (/^\d+:\d+$/.test(line)) {
+            continue;
+          }
+          
+          // Skip image dimensions metadata line
+          if (line.startsWith('IMAGE_DIMENSIONS:')) {
             continue;
           }
           
@@ -315,11 +352,20 @@ export class ValidationService {
 
       // Transform backend format to frontend format
       const transformedResults = transformValidationResults(validationResults);
+      
+      // Add image dimensions to transformed results (if extracted from response)
+      if (imageDimensions) {
+        transformedResults.image_dimensions = imageDimensions;
+        console.log('✅ [ValidationService] Added image dimensions to response:', imageDimensions);
+      } else {
+        console.warn('⚠️ [ValidationService] No image dimensions found in backend response - polygons may render incorrectly!');
+      }
 
       console.log('✅ [ValidationService] Validation complete', {
         detected: transformedResults.detected_instruments?.length || 0,
         missing: transformedResults.missing_instruments?.length || 0,
         rawResults: Array.isArray(validationResults) ? validationResults.length : 'not array',
+        imageDimensions: transformedResults.image_dimensions || 'not provided',
       });
 
       return {

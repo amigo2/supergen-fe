@@ -11,9 +11,11 @@ import {
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import Svg, { Polygon, Path, Text as SvgText, TSpan, Rect, G } from 'react-native-svg';
 import { validationService } from '../services/validationService';
 import { authService } from '../services/authService';
 import { APP_CONFIG } from '../utils/config';
+import PolygonOverlay from './PolygonOverlay';
 
 interface TestValidationCardProps {
   selectedClient?: string;
@@ -28,6 +30,57 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [progress, setProgress] = useState('');
   const [validationResults, setValidationResults] = useState<any>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [containerDimensions, setContainerDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [displayedImageLayout, setDisplayedImageLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [hoveredPolygonIndex, setHoveredPolygonIndex] = useState<number | null>(null);
+  const imageRef = React.useRef<any>(null);
+
+  // Calculate where the image is actually displayed (with resizeMode="contain")
+  const calculateDisplayedLayout = (
+    containerWidth: number,
+    containerHeight: number,
+    imgWidth: number,
+    imgHeight: number
+  ) => {
+    if (!imgWidth || !imgHeight || !containerWidth || !containerHeight || containerWidth <= 0 || containerHeight <= 0) {
+      return;
+    }
+    
+    const imgAspect = imgWidth / imgHeight;
+    const containerAspect = containerWidth / containerHeight;
+    
+    let displayedWidth: number;
+    let displayedHeight: number;
+    let offsetX = 0;
+    let offsetY = 0;
+    
+    // Calculate how resizeMode="contain" positions the image
+    if (imgAspect > containerAspect) {
+      // Image is wider - fit to container width, center vertically
+      displayedWidth = containerWidth;
+      displayedHeight = containerWidth / imgAspect;
+      offsetY = (containerHeight - displayedHeight) / 2;
+    } else {
+      // Image is taller - fit to container height, center horizontally
+      displayedHeight = containerHeight;
+      displayedWidth = containerHeight * imgAspect;
+      offsetX = (containerWidth - displayedWidth) / 2;
+    }
+    
+    setDisplayedImageLayout({
+      x: offsetX,
+      y: offsetY,
+      width: displayedWidth,
+      height: displayedHeight,
+    });
+    
+    console.log('📐 [TestValidationCard] Calculated displayed layout:', {
+      container: { width: containerWidth, height: containerHeight },
+      image: { width: imgWidth, height: imgHeight, aspect: imgAspect.toFixed(4) },
+      displayed: { x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight },
+    });
+  };
 
   const pickImage = async () => {
     try {
@@ -44,6 +97,23 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         setSelectedImage(uri);
         setValidationResults(null);
         setValidationError(null);
+        
+        // Try to get image dimensions immediately using Image.getSize
+        Image.getSize(
+          uri,
+          (width, height) => {
+            setImageDimensions({ width, height });
+            console.log('✅ Image dimensions from getSize:', { width, height });
+            
+            // Recalculate displayed layout if we have container dimensions
+            if (containerDimensions) {
+              calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
+            }
+          },
+          (error) => {
+            console.warn('⚠️ Failed to get image size:', error);
+          }
+        );
       }
     } catch (error) {
       console.error('Error picking image:', error);
@@ -210,9 +280,211 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
           
           {imageUri && (
             <View style={styles.imagePreview}>
-              <Image source={{ uri: imageUri }} style={styles.previewImage} />
+              <View 
+                style={styles.imageContainer}
+                onLayout={(e) => {
+                  // Get container dimensions
+                  const { width, height } = e.nativeEvent.layout;
+                  if (width && height) {
+                    setContainerDimensions({ width, height });
+                    console.log('✅ Container dimensions:', { width, height });
+                    
+                    // Calculate displayed image layout if we have image dimensions
+                    if (imageDimensions) {
+                      calculateDisplayedLayout(width, height, imageDimensions.width, imageDimensions.height);
+                    }
+                  }
+                }}
+                onMouseEnter={() => {}} // Keep for web hover
+                onMouseLeave={() => setHoveredPolygonIndex(null)}
+              >
+                <Image 
+                  ref={imageRef}
+                  source={{ uri: imageUri }} 
+                  style={styles.previewImage}
+                  onLoad={(e) => {
+                    // Get image dimensions from the event
+                    // React Native: dimensions are in nativeEvent.source
+                    // Web: dimensions might be in nativeEvent.source or we need to get from Image element
+                    const source = e.nativeEvent.source || {};
+                    let width = source.width || e.nativeEvent.width;
+                    let height = source.height || e.nativeEvent.height;
+                    
+                    // Fallback: Try to get dimensions from the Image element itself (web)
+                    if ((!width || !height) && Platform.OS === 'web') {
+                      // For web, try to get from the ref or event target
+                      if (imageRef.current) {
+                        const img = imageRef.current as any;
+                        if (img?.naturalWidth && img?.naturalHeight) {
+                          width = img.naturalWidth;
+                          height = img.naturalHeight;
+                        } else if (img?.clientWidth && img?.clientHeight) {
+                          width = img.clientWidth;
+                          height = img.clientHeight;
+                        }
+                      }
+                      // Also try event target
+                      if ((!width || !height) && e.target) {
+                        const target = e.target as HTMLImageElement;
+                        if (target?.naturalWidth && target?.naturalHeight) {
+                          width = target.naturalWidth;
+                          height = target.naturalHeight;
+                        }
+                      }
+                    }
+                    
+                    if (width && height) {
+                      setImageDimensions({ width, height });
+                      console.log('✅ Image loaded with dimensions:', { width, height });
+                      
+                      // Recalculate displayed layout if we have container dimensions
+                      if (containerDimensions) {
+                        calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
+                      }
+                    } else {
+                      console.warn('⚠️ Image loaded but dimensions not available, will use container dimensions');
+                    }
+                  }}
+                  onError={(error) => {
+                    console.error('Image load error:', error);
+                  }}
+                />
+                {/* Guide Frame Overlay - Always visible when image is loaded */}
+                {/* CRITICAL: Use backend-provided dimensions if available, otherwise use detected dimensions */}
+                {(() => {
+                  // Priority: backend dimensions > detected dimensions
+                  const backendDims = validationResults?.image_dimensions;
+                  const finalDims = backendDims || imageDimensions;
+                  
+                  if (backendDims && imageDimensions && 
+                      (backendDims.width !== imageDimensions.width || backendDims.height !== imageDimensions.height)) {
+                    console.warn('⚠️ [TestValidationCard] Dimension mismatch! Backend:', backendDims, 'Detected:', imageDimensions);
+                  }
+                  
+                  return finalDims && displayedImageLayout ? (
+                    <PolygonOverlay
+                      polygons={[]} // No polygons yet, just show guide frame
+                      imageWidth={finalDims.width}
+                      imageHeight={finalDims.height}
+                      displayedLayout={displayedImageLayout}
+                      containerStyle={styles.polygonOverlay}
+                      showGuideFrame={true} // Always show guide frame
+                    />
+                  ) : null;
+                })()}
+                {/* Polygon Overlays using SVG */}
+                {validationResults?.raw_results && validationResults.raw_results.length > 0 && imageDimensions && (
+                  <Svg 
+                    style={styles.polygonOverlay} 
+                    pointerEvents={Platform.OS === 'web' ? 'auto' : 'none'}
+                    width="100%" 
+                    height="100%"
+                    viewBox="0 0 1 1"
+                    preserveAspectRatio="none"
+                  >
+                    {validationResults.raw_results.map((result: any, index: number) => {
+                      // For debugging: show placeholder polygons even if empty
+                      const hasPolygon = result.normalised_polygon && result.normalised_polygon.length > 0;
+                      const isHovered = hoveredPolygonIndex === index;
+                      
+                      // If no polygon, create a small test polygon in the center for debugging
+                      let polygonPoints: string;
+                      if (!hasPolygon) {
+                        // Create a small test rectangle in the center (10% of image size)
+                        const centerX = 0.5;
+                        const centerY = 0.5;
+                        const size = 0.1; // 10% of image
+                        polygonPoints = [
+                          [centerX - size, centerY - size],
+                          [centerX + size, centerY - size],
+                          [centerX + size, centerY + size],
+                          [centerX - size, centerY + size],
+                        ].map(([x, y]) => `${x},${y}`).join(' ');
+                      } else {
+                        polygonPoints = result.normalised_polygon
+                          .map((point: number[]) => `${point[0]},${point[1]}`)
+                          .join(' ');
+                      }
+                      
+                      // Default to green for debug/test purposes, highlight on hover
+                      // Use dashed border for placeholder/test polygons
+                      const fillColor = isHovered
+                        ? 'rgba(16, 185, 129, 0.5)' // Bright green on hover
+                        : !hasPolygon
+                        ? 'rgba(255, 193, 7, 0.2)' // Yellow for placeholder/test polygons
+                        : result.setting?.empty 
+                        ? 'rgba(239, 68, 68, 0.3)' // Red for empty
+                        : result.setting?.fitted
+                        ? 'rgba(16, 185, 129, 0.3)' // Green for fitted
+                        : 'rgba(16, 185, 129, 0.3)'; // Default green for test
+                      
+                      const strokeColor = isHovered
+                        ? '#10b981' // Bright green border on hover
+                        : !hasPolygon
+                        ? '#ffc107' // Yellow border for placeholder
+                        : result.setting?.empty
+                        ? '#ef4444' // Red border
+                        : result.setting?.fitted
+                        ? '#10b981' // Green border
+                        : '#10b981'; // Default green border
+                      
+                      const strokeWidth = isHovered ? '0.01' : '0.005';
+                      
+                      return (
+                        <React.Fragment key={index}>
+                          <Polygon
+                            points={polygonPoints}
+                            fill={fillColor}
+                            stroke={strokeColor}
+                            strokeWidth={strokeWidth}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                            strokeDasharray={!hasPolygon ? '0.01,0.01' : undefined} // Dashed for placeholder
+                            onPress={() => {
+                              console.log('Polygon clicked:', index, result);
+                            }}
+                            {...(Platform.OS === 'web' ? {
+                              onMouseEnter: () => setHoveredPolygonIndex(index),
+                              onMouseLeave: () => setHoveredPolygonIndex(null),
+                              style: { cursor: 'pointer' },
+                            } : {})}
+                          />
+                          {/* Show slot number label for debugging - positioned at polygon center */}
+                          {!hasPolygon && (
+                            <SvgText
+                              x="0.5"
+                              y="0.5"
+                              fontSize="0.02"
+                              fill={strokeColor}
+                              textAnchor="middle"
+                              fontWeight="bold"
+                              opacity={0.9}
+                            >
+                              <TSpan x="0.5" dy="0">Slot</TSpan>
+                              <TSpan x="0.5" dy="0.025">{result.slot_index}</TSpan>
+                            </SvgText>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </Svg>
+                )}
+                {/* Debug: Show polygon count even if empty */}
+                {(!validationResults?.raw_results || validationResults.raw_results.length === 0) && validationResults && (
+                  <View style={styles.debugOverlay}>
+                    <Text style={styles.debugText}>
+                      No polygons in results (0 slots detected)
+                    </Text>
+                  </View>
+                )}
+              </View>
               <Text style={styles.imageName} numberOfLines={1}>
                 Image selected
+                {validationResults?.raw_results && (
+                  <Text style={styles.polygonCount}>
+                    {' '}• {validationResults.raw_results.length} slots
+                  </Text>
+                )}
               </Text>
             </View>
           )}
@@ -392,13 +664,62 @@ const styles = StyleSheet.create({
   imagePreview: {
     alignItems: 'center',
     marginTop: 8,
+    width: '100%',
+  },
+  imageContainer: {
+    position: 'relative',
+    width: '100%',
+    ...(Platform.OS === 'web' ? {
+      maxWidth: '95vw', // Even larger for web debugging
+      minHeight: 600,
+      maxHeight: '80vh', // Limit height so it doesn't take entire screen
+    } : {
+      maxWidth: 600,
+    }),
+    aspectRatio: 1.5, // Maintain aspect ratio (5472/3648 ≈ 1.5)
+    marginBottom: 8,
+    borderRadius: 8,
+    overflow: 'visible', // Changed to 'visible' so polygons can extend if needed
+    backgroundColor: '#f0f0f0',
+    borderWidth: 2,
+    borderColor: '#e0e0e0',
+    ...(Platform.OS === 'web' ? {
+      boxShadow: '0 4px 6px rgba(0, 0, 0, 0.1)',
+    } : {}),
   },
   previewImage: {
-    width: 200,
-    height: 200,
-    borderRadius: 8,
-    marginBottom: 8,
-    resizeMode: 'cover',
+    width: '100%',
+    height: '100%',
+    resizeMode: 'contain', // Changed from 'cover' to 'contain' to show full image
+    borderRadius: 6,
+  },
+  polygonOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+    zIndex: 10,
+  },
+  debugOverlay: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    padding: 8,
+    borderRadius: 4,
+    zIndex: 20,
+  },
+  debugText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  polygonCount: {
+    color: '#9333EA',
+    fontWeight: '600',
   },
   imageName: {
     fontSize: 12,

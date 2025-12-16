@@ -77,6 +77,10 @@ const traySlice = createSlice({
       state.selectedTray = null;
       state.selectedInstance = null;
       state.selectedLevel = null;
+      // Ensure filteredTrays is synced with trays when clearing selection
+      if (state.searchTerm.trim() === '') {
+        state.filteredTrays = state.trays;
+      }
     },
     setError: (state, action: PayloadAction<string | null>) => {
       state.error = action.payload;

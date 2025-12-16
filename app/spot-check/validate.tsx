@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Image, ActivityIndicator, TextInput, Platform } from 'react-native';
+import { useState, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Image, ActivityIndicator, TextInput } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAppDispatch } from '../../src/hooks/useAppDispatch';
@@ -58,9 +58,76 @@ export default function ValidateScreen() {
   } = useAppSelector((state) => state.validation);
 
   const [localNotes, setLocalNotes] = useState(notes);
+  const [actualImageDimensions, setActualImageDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [displayedImageLayout, setDisplayedImageLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [containerLayout, setContainerLayout] = useState<{ width: number; height: number } | null>(null);
 
   // Run validation when screen loads (if image exists and validation not run yet)
   const [hasRunValidation, setHasRunValidation] = useState(false);
+
+  // Calculate where the image is actually displayed (with resizeMode="contain")
+  // Use useCallback to ensure we always have the latest values
+  const calculateDisplayedLayout = useCallback((
+    containerWidth: number,
+    containerHeight: number,
+    imgWidth?: number,
+    imgHeight?: number
+  ) => {
+    // Use provided dimensions or fall back to state
+    const imageW = imgWidth ?? actualImageDimensions?.width ?? imageWidth ?? 5472;
+    const imageH = imgHeight ?? actualImageDimensions?.height ?? imageHeight ?? 3648;
+    
+    if (!imageW || !imageH || !containerWidth || !containerHeight || containerWidth <= 0 || containerHeight <= 0) {
+      console.log('⚠️ Cannot calculate layout - missing dimensions:', {
+        imageW, imageH, containerWidth, containerHeight
+      });
+      return;
+    }
+    
+    const imgAspect = imageW / imageH;
+    const containerAspect = containerWidth / containerHeight;
+    
+    let displayedWidth: number;
+    let displayedHeight: number;
+    let offsetX = 0;
+    let offsetY = 0;
+    
+    // Calculate how resizeMode="contain" positions the image
+    if (imgAspect > containerAspect) {
+      // Image is wider - fit to container width, center vertically
+      displayedWidth = containerWidth;
+      displayedHeight = containerWidth / imgAspect;
+      offsetY = (containerHeight - displayedHeight) / 2;
+    } else {
+      // Image is taller - fit to container height, center horizontally
+      displayedHeight = containerHeight;
+      displayedWidth = containerHeight * imgAspect;
+      offsetX = (containerWidth - displayedWidth) / 2;
+    }
+    
+    const layout = {
+      x: offsetX,
+      y: offsetY,
+      width: displayedWidth,
+      height: displayedHeight,
+    };
+    
+    setDisplayedImageLayout(layout);
+    
+    console.log('📐 Calculated displayed image layout:', {
+      container: { width: containerWidth, height: containerHeight, aspect: containerAspect.toFixed(4) },
+      image: { width: imageW, height: imageH, aspect: imgAspect.toFixed(4) },
+      displayed: layout,
+      displayedAspect: (displayedWidth / displayedHeight).toFixed(4),
+    });
+  }, [actualImageDimensions, imageWidth, imageHeight]);
+
+  // Recalculate layout when dimensions change
+  useEffect(() => {
+    if (containerLayout && (actualImageDimensions || (imageWidth && imageHeight))) {
+      calculateDisplayedLayout(containerLayout.width, containerLayout.height);
+    }
+  }, [containerLayout, actualImageDimensions, imageWidth, imageHeight, calculateDisplayedLayout]);
 
   // Extract polygons from validation results
   // Backend returns array format: [{ slot_index, uuid, setting: {empty, fitted}, normalised_polygon }]
@@ -217,94 +284,7 @@ export default function ValidateScreen() {
 
   const handleTestImage = async () => {
     try {
-      // Web platform: Use file input
-      if (Platform.OS === 'web') {
-        // Check if we're in a browser environment
-        if (typeof document === 'undefined' || typeof window === 'undefined') {
-          Alert.alert('Error', 'File picker not available in this environment');
-          return;
-        }
-
-        // Create a file input element
-        const input = document.createElement('input') as HTMLInputElement;
-        input.type = 'file';
-        input.accept = 'image/*';
-        input.style.display = 'none';
-        
-        // Ensure body exists before appending
-        if (!document.body) {
-          Alert.alert('Error', 'Document body not available');
-          return;
-        }
-        
-        document.body.appendChild(input);
-
-        input.onchange = async (e: Event) => {
-          const target = e.target as HTMLInputElement;
-          const file = target.files?.[0];
-          
-          // Clean up input element
-          if (document.body && document.body.contains(input)) {
-            document.body.removeChild(input);
-          }
-          
-          if (!file) {
-            return;
-          }
-
-          try {
-            // Read file as data URL
-            const reader = new FileReader();
-            
-            reader.onerror = () => {
-              Alert.alert('Error', 'Failed to read file');
-            };
-            
-            reader.onload = async (event: ProgressEvent<FileReader>) => {
-              try {
-                const dataUrl = event.target?.result as string;
-                
-                if (!dataUrl) {
-                  Alert.alert('Error', 'Failed to read file data');
-                  return;
-                }
-                
-                // Process image similar to camera capture
-                const { processCapturedImage } = await import('../../src/utils/imageUtils');
-                const processed = await processCapturedImage(dataUrl, {
-                  quality: 0.87,
-                  maxWidth: 4032,
-                  maxHeight: 3024,
-                });
-
-                // Store in Redux
-                dispatch(setImage({
-                  uri: processed.uri,
-                  base64: processed.base64,
-                  width: processed.width,
-                  height: processed.height,
-                }));
-
-                // Reset validation state to allow validation to run
-                setHasRunValidation(false);
-              } catch (error: any) {
-                console.error('Error processing image:', error);
-                Alert.alert('Error', error.message || 'Failed to process image');
-              }
-            };
-            
-            reader.readAsDataURL(file);
-          } catch (error: any) {
-            console.error('Error reading file:', error);
-            Alert.alert('Error', error.message || 'Failed to load test image');
-          }
-        };
-
-        input.click();
-        return;
-      }
-
-      // Native platforms: Use expo-image-picker
+      // Mobile/iOS: Use expo-image-picker
       // Request permission
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
@@ -569,26 +549,79 @@ export default function ValidateScreen() {
       {/* Image Preview with Polygon Overlay */}
       {imageUri && (
         <View style={styles.imageContainer}>
-          <View style={styles.imageWrapper}>
+          <View 
+            style={styles.imageWrapper}
+            onLayout={(e) => {
+              // Get container dimensions
+              const { width: containerWidth, height: containerHeight } = e.nativeEvent.layout;
+              if (containerWidth > 0 && containerHeight > 0) {
+                setContainerLayout({ width: containerWidth, height: containerHeight });
+              }
+            }}
+          >
             <Image 
               source={{ uri: imageUri }} 
               style={styles.image} 
               resizeMode="contain"
-              onLayout={(event) => {
-                // Get actual rendered image dimensions
-                const { width, height } = event.nativeEvent.layout;
-                // Store for polygon rendering if needed
+              onLoad={(e) => {
+                // Get actual image dimensions from the loaded image (mobile/iOS only)
+                // This is what the backend sees when it decodes the base64
+                const source = e.nativeEvent.source || {};
+                const width = source.width;
+                const height = source.height;
+                
+                if (width && height) {
+                  // Use actual loaded image dimensions (what backend sees)
+                  // This ensures polygons align correctly
+                  setActualImageDimensions({ width, height });
+                  console.log('✅ [Mobile] Image loaded with actual dimensions:', { width, height });
+                  console.log('📊 [Mobile] Stored dimensions:', { storedWidth: imageWidth, storedHeight: imageHeight });
+                  
+                  // Warn if dimensions don't match stored dimensions
+                  if (imageWidth && imageHeight && (width !== imageWidth || height !== imageHeight)) {
+                    console.warn('⚠️ [Mobile] Dimension mismatch! Stored:', { imageWidth, imageHeight }, 'Actual:', { width, height });
+                  }
+                  // useEffect will recalculate layout automatically
+                } else {
+                  // Fallback: Use stored dimensions if we can't get actual
+                  if (imageWidth && imageHeight) {
+                    setActualImageDimensions({ width: imageWidth, height: imageHeight });
+                    console.warn('⚠️ [Mobile] Could not get actual dimensions, using stored:', { imageWidth, imageHeight });
+                    // useEffect will recalculate layout automatically
+                  }
+                }
               }}
             />
             {/* Render polygons if validation results exist */}
-            {validationResults && imageWidth && imageHeight && (
-              <PolygonOverlay
-                polygons={extractPolygons(validationResults)}
-                imageWidth={imageWidth}
-                imageHeight={imageHeight}
-                containerStyle={styles.polygonOverlay}
-              />
-            )}
+            {/* CRITICAL: Use backend-provided image dimensions (what backend used for normalization) */}
+            {validationResults && displayedImageLayout && (() => {
+              // Priority: backend dimensions > actual loaded dimensions > stored dimensions > defaults
+              const backendWidth = validationResults.image_dimensions?.width;
+              const backendHeight = validationResults.image_dimensions?.height;
+              const finalWidth = backendWidth || actualImageDimensions?.width || imageWidth || 5472;
+              const finalHeight = backendHeight || actualImageDimensions?.height || imageHeight || 3648;
+              
+              // Log dimension source for debugging
+              if (backendWidth && backendHeight) {
+                console.log('✅ [ValidateScreen] Using BACKEND image dimensions for polygons:', { width: backendWidth, height: backendHeight });
+                if (actualImageDimensions && (actualImageDimensions.width !== backendWidth || actualImageDimensions.height !== backendHeight)) {
+                  console.warn('⚠️ [ValidateScreen] Dimension mismatch! Backend:', { width: backendWidth, height: backendHeight }, 'Frontend detected:', actualImageDimensions);
+                }
+              } else {
+                console.warn('⚠️ [ValidateScreen] Backend dimensions not available, using detected:', { width: finalWidth, height: finalHeight });
+              }
+              
+              return (
+                <PolygonOverlay
+                  polygons={extractPolygons(validationResults)}
+                  imageWidth={finalWidth}
+                  imageHeight={finalHeight}
+                  displayedLayout={displayedImageLayout}
+                  containerStyle={styles.polygonOverlay}
+                  showGuideFrame={true} // Show guide frame (square of action) for debugging
+                />
+              );
+            })()}
           </View>
           <Text style={styles.imageInfo}>
             {imageWidth}x{imageHeight} • {((imageBase64.length * 3) / 4 / (1024 * 1024)).toFixed(2)}MB
@@ -835,16 +868,17 @@ const styles = StyleSheet.create({
   imageWrapper: {
     position: 'relative',
     width: '100%',
-    height: 300,
+    minHeight: 300,
+    aspectRatio: 3 / 2, // Match camera guide frame aspect ratio (3:2 landscape)
   },
   image: {
     width: '100%',
-    height: 300,
+    height: '100%',
     backgroundColor: '#000',
   },
   polygonOverlay: {
     width: '100%',
-    height: 300,
+    height: '100%',
   },
   imageInfo: {
     padding: 8,

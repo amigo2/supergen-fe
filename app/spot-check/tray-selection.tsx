@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import * as React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, Platform, Image, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +15,7 @@ import {
   selectLevel,
   setSearchTerm,
   setError,
+  clearSelection,
 } from '../../src/stores/traySlice';
 import { logout, loginSuccess } from '../../src/stores/authSlice';
 import { authService } from '../../src/services/authService';
@@ -22,6 +23,7 @@ import { Tray, TrayInstance } from '../../src/types/validation';
 import LoadingScreen from '../../src/components/LoadingScreen';
 import ErrorScreen from '../../src/components/ErrorScreen';
 import TestValidationCard from '../../src/components/TestValidationCard';
+import PolygonOverlay from '../../src/components/PolygonOverlay';
 import { APP_CONFIG } from '../../src/utils/config';
 
 /**
@@ -56,6 +58,10 @@ export default function TraySelectionScreen() {
   const [showLevels, setShowLevels] = useState(false);
   const [levelImageUrls, setLevelImageUrls] = useState<Record<string, string>>({});
   const [loadingImages, setLoadingImages] = useState<Record<string, boolean>>({});
+  const [levelImageDimensions, setLevelImageDimensions] = useState<Record<string, { width: number; height: number }>>({});
+  
+  // AbortController to cancel previous tray loading requests
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Ensure user is authenticated and has selected a client
   // Check stored tokens FIRST (more reliable than Redux state immediately after redirect)
@@ -239,6 +245,16 @@ export default function TraySelectionScreen() {
     }
   }, [showInstances, showLevels, selectedClient, isAuthenticated, overrideMode, localSearchTerm, searchTerm]);
 
+  // Cleanup: Cancel any pending requests when component unmounts
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        console.log('🛑 [TraySelection] Component unmounting, cancelling pending request');
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
+
   // Fetch missing image URLs when levels are shown
   useEffect(() => {
     if (showLevels && selectedTray && selectedClient && isAuthenticated && !overrideMode) {
@@ -304,16 +320,36 @@ export default function TraySelectionScreen() {
         setTimeout(() => {
           // Use filteredTrays from Redux state (updated after search)
           const currentTrays = filteredTrays.length > 0 ? filteredTrays : trays;
-          const foundTray = currentTrays.find(t => 
-            t.id === barcodeValue || 
-            t.id.includes(barcodeValue) || 
-            barcodeValue.includes(t.id) ||
-            t.name?.toLowerCase().includes(barcodeValue.toLowerCase())
-          );
+          
+          // Prioritize exact matches first, then partial matches
+          // This ensures we select the correct tray when multiple match
+          const barcodeLower = barcodeValue.toLowerCase();
+          const foundTray = currentTrays.find(t => {
+            const tIdLower = t.id.toLowerCase();
+            // Exact ID match gets highest priority
+            return tIdLower === barcodeLower;
+          }) || currentTrays.find(t => {
+            const tIdLower = t.id.toLowerCase();
+            // ID starts with barcode (e.g., "6541-8-005;6541-8-105" starts with "6541-8-005")
+            return tIdLower.startsWith(barcodeLower);
+          }) || currentTrays.find(t => {
+            // ID contains barcode (fallback)
+            return t.id.toLowerCase().includes(barcodeLower);
+          }) || currentTrays.find(t => {
+            // Name contains barcode (last resort)
+            return t.name?.toLowerCase().includes(barcodeLower);
+          });
           
           if (foundTray && !selectedTray) {
-            console.log('✅ [TraySelection] Auto-selecting tray from barcode:', foundTray.id);
+            console.log('✅ [TraySelection] Auto-selecting tray from barcode:', {
+              barcode: barcodeValue,
+              selectedTrayId: foundTray.id,
+              selectedTrayName: foundTray.name,
+              matchType: foundTray.id.toLowerCase() === barcodeLower ? 'exact' : 'partial',
+            });
             handleTraySelect(foundTray);
+          } else if (!foundTray) {
+            console.log('⚠️ [TraySelection] No matching tray found for barcode:', barcodeValue);
           }
         }, 500);
       });
@@ -340,6 +376,16 @@ export default function TraySelectionScreen() {
       Alert.alert('Error', 'No client selected');
       return;
     }
+
+    // Cancel any previous request
+    if (abortControllerRef.current) {
+      console.log('🛑 [TraySelection] Cancelling previous tray load request');
+      abortControllerRef.current.abort();
+    }
+
+    // Create new AbortController for this request
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
 
     dispatch(setLoading(true));
     dispatch(setError(null));
@@ -395,6 +441,12 @@ export default function TraySelectionScreen() {
       // Get id_token for Lambda/API Gateway authentication (if available)
       const idToken = stored.tokens.idToken;
       
+      // Check if request was aborted before making API call
+      if (abortController.signal.aborted) {
+        console.log('🛑 [TraySelection] Request was aborted before API call');
+        return;
+      }
+
       if (searchTermStr && searchTermStr.trim()) {
         // Use search API when search term is provided
         console.log(`🔵 [TraySelection] Searching trays for client: ${selectedClient}, term: ${searchTermStr}`);
@@ -405,16 +457,60 @@ export default function TraySelectionScreen() {
         response = await trayService.listTrays(selectedClient, idToken);
       }
       
+      // Check if request was aborted after API call
+      if (abortController.signal.aborted) {
+        console.log('🛑 [TraySelection] Request was aborted after API call');
+        return;
+      }
+      
       // Limit trays to first 20 to prevent performance issues
-      const maxTrays = 20;
-      const limitedTrays = (response.trays || []).slice(0, maxTrays);
+      let limitedTrays = (response.trays || []).slice(0, 20);
+      
+      // If there's a search term, prioritize exact matches
+      if (searchTermStr && searchTermStr.trim()) {
+        const searchTermLower = searchTermStr.trim().toLowerCase();
+        // Sort: exact ID matches first, then name matches, then partial matches
+        limitedTrays = limitedTrays.sort((a, b) => {
+          const aIdLower = a.id.toLowerCase();
+          const bIdLower = b.id.toLowerCase();
+          const aNameLower = (a.name || '').toLowerCase();
+          const bNameLower = (b.name || '').toLowerCase();
+          
+          // Exact ID match gets highest priority
+          if (aIdLower === searchTermLower && bIdLower !== searchTermLower) return -1;
+          if (bIdLower === searchTermLower && aIdLower !== searchTermLower) return 1;
+          
+          // ID starts with search term gets second priority
+          if (aIdLower.startsWith(searchTermLower) && !bIdLower.startsWith(searchTermLower)) return -1;
+          if (bIdLower.startsWith(searchTermLower) && !aIdLower.startsWith(searchTermLower)) return 1;
+          
+          // Name exact match gets third priority
+          if (aNameLower === searchTermLower && bNameLower !== searchTermLower) return -1;
+          if (bNameLower === searchTermLower && aNameLower !== searchTermLower) return 1;
+          
+          // Otherwise maintain original order
+          return 0;
+        });
+      }
       
       console.log(`✅ [TraySelection] Trays loaded:`, {
         trayCount: response.trays?.length || 0,
         limitedCount: limitedTrays.length,
         hasInstances: !!response.instances,
         searchTerm: searchTermStr || 'none',
+        trayIds: limitedTrays.map(t => t.id),
+        trayNames: limitedTrays.map(t => t.name),
+        sorted: searchTermStr ? 'yes (prioritized)' : 'no',
       });
+      
+      // Clear selection when new trays are loaded (especially after search)
+      // This ensures we don't show levels from a previously selected tray
+      if (searchTermStr && searchTermStr.trim()) {
+        console.log('🔵 [TraySelection] Clearing selection after search to avoid showing wrong tray');
+        dispatch(clearSelection());
+        setShowLevels(false);
+        setShowInstances(false);
+      }
       
       dispatch(setTrays(limitedTrays));
       
@@ -432,6 +528,18 @@ export default function TraySelectionScreen() {
         console.warn(`⚠️ [TraySelection] API returned empty tray list`);
       }
     } catch (err: any) {
+      // Check if request was aborted - this is expected and should be ignored
+      if (abortController.signal.aborted) {
+        console.log('🛑 [TraySelection] Request was aborted (expected when cancelling previous request)');
+        return;
+      }
+      
+      // Check if error is an AbortError
+      if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
+        console.log('🛑 [TraySelection] Request was aborted (AbortError)');
+        return;
+      }
+      
       const errorMessage = err?.message || 'Failed to load trays';
       const statusCode = err?.status;
       
@@ -476,23 +584,56 @@ export default function TraySelectionScreen() {
   };
 
   const handleTraySelect = async (tray: Tray) => {
-    dispatch(selectTray(tray));
+    console.log('🔵 [TraySelection] Tray selected:', {
+      id: tray.id,
+      name: tray.name,
+      type: tray.type,
+      hasLevels: !!tray.levels,
+      levelsType: typeof tray.levels,
+      levelsIsArray: Array.isArray(tray.levels),
+      levelKeys: tray.levels ? (Array.isArray(tray.levels) ? `array[${tray.levels.length}]` : Object.keys(tray.levels).filter(k => k.match(/^\d+$/))) : [],
+      levelCount: tray.levels ? (Array.isArray(tray.levels) ? tray.levels.length : Object.keys(tray.levels).filter(k => k.match(/^\d+$/)).length) : 0,
+      fullTrayObject: JSON.stringify(tray, null, 2).substring(0, 500), // First 500 chars for debugging
+    });
+    
+    // Double-check: ensure we're selecting the exact tray object that was clicked
+    const currentTrays = filteredTrays.length > 0 ? filteredTrays : trays;
+    const exactTray = currentTrays.find(t => t.id === tray.id);
+    if (!exactTray) {
+      console.error('🔴 [TraySelection] ERROR: Tray not found in current trays list!', {
+        clickedTrayId: tray.id,
+        availableTrayIds: currentTrays.map(t => t.id),
+      });
+      Alert.alert('Error', `Tray ${tray.id} not found in current list. Please try again.`);
+      return;
+    }
+    
+    console.log('✅ [TraySelection] Confirmed tray exists in list, selecting:', exactTray.id);
+    console.log('🔵 [TraySelection] Tray levels data:', {
+      hasLevels: !!exactTray.levels,
+      levelsType: typeof exactTray.levels,
+      levelsIsArray: Array.isArray(exactTray.levels),
+      levelsKeys: exactTray.levels ? Object.keys(exactTray.levels) : [],
+      levelsCount: exactTray.levels ? (Array.isArray(exactTray.levels) ? exactTray.levels.length : Object.keys(exactTray.levels).length) : 0,
+    });
+    dispatch(selectTray(exactTray));
     // Show levels first (not instances)
     setShowLevels(true);
     setShowInstances(false);
     
-    // Load image URLs for levels
-    if (tray.levels && selectedClient) {
+    // Load image URLs for levels - use exactTray, not tray
+    if (exactTray.levels && selectedClient) {
       const imageUrls: Record<string, string> = {};
-      const levelKeys = Object.keys(tray.levels).filter(k => k.match(/^\d+$/));
+      const levelKeys = Object.keys(exactTray.levels).filter(k => k.match(/^\d+$/));
+      console.log('🔵 [TraySelection] Found level keys:', levelKeys);
       
       // Fetch image URLs for each level in parallel
       const imagePromises = levelKeys.map(async (levelKey) => {
         try {
           setLoadingImages(prev => ({ ...prev, [levelKey]: true }));
           const token = (await authService.getStoredTokens())?.tokens?.accessToken;
-          const response = await fetch(
-            `${APP_CONFIG.apiBaseUrl}/api/v2/images/tray/${tray.id}/level/${levelKey}?expiration=3600`,
+            const response = await fetch(
+            `${APP_CONFIG.apiBaseUrl}/api/v2/images/tray/${exactTray.id}/level/${levelKey}?expiration=3600`,
             {
               headers: {
                 'Authorization': `Bearer ${token || ''}`,
@@ -638,8 +779,8 @@ export default function TraySelectionScreen() {
         showsVerticalScrollIndicator={true}
         bounces={Platform.OS !== 'web'}
       >
-        {/* Header with title and logout button */}
-        <View style={styles.header}>
+      {/* Header with title and logout button */}
+      <View style={styles.header}>
         <View style={styles.headerTitleContainer}>
           <Text style={styles.title}>
             {showLevels ? 'Select Level' : showInstances ? 'Select Instance' : 'Select Tray'}
@@ -744,17 +885,26 @@ export default function TraySelectionScreen() {
           <FlatList
             data={filteredTrays}
             keyExtractor={(item) => item.id}
+            scrollEnabled={false}
+            nestedScrollEnabled={true}
             renderItem={({ item }) => (
               <TouchableOpacity
                 style={[
                   styles.trayItem,
                   selectedTray?.id === item.id && styles.trayItemSelected,
                 ]}
-                onPress={() => handleTraySelect(item)}
+                onPress={() => {
+                  console.log('🔵 [TraySelection] Tray item clicked:', {
+                    id: item.id,
+                    name: item.name,
+                    type: item.type,
+                  });
+                  handleTraySelect(item);
+                }}
               >
                 <View style={styles.trayItemContent}>
-                  <Text style={styles.trayItemName}>{item.name}</Text>
-                  <Text style={styles.trayItemType}>{item.type}</Text>
+                  <Text style={styles.trayItemName}>{item.name || item.id}</Text>
+                  <Text style={styles.trayItemType}>{item.type || item.id}</Text>
                   {item.manufacturer && (
                     <Text style={styles.trayItemManufacturer}>{item.manufacturer}</Text>
                   )}
@@ -816,8 +966,7 @@ export default function TraySelectionScreen() {
             style={styles.backButton}
             onPress={() => {
               setShowInstances(false);
-              dispatch(selectTray(null));
-              dispatch(selectInstance(null));
+              dispatch(clearSelection());
               // Reload trays when going back, preserving search term
               if (selectedClient && isAuthenticated && !overrideMode) {
                 const searchToUse = localSearchTerm || searchTerm || undefined;
@@ -831,6 +980,8 @@ export default function TraySelectionScreen() {
           <FlatList
             data={instances[selectedTray.id] || []}
             keyExtractor={(item) => item.id}
+            scrollEnabled={false}
+            nestedScrollEnabled={true}
             renderItem={({ item }) => (
               <TouchableOpacity
                 style={[
@@ -866,8 +1017,7 @@ export default function TraySelectionScreen() {
               style={styles.backButton}
               onPress={() => {
                 setShowLevels(false);
-                dispatch(selectLevel(null));
-                dispatch(selectTray(null));
+                dispatch(clearSelection());
                 // Reload trays when going back, preserving search term
                 if (selectedClient && isAuthenticated && !overrideMode) {
                   const searchToUse = localSearchTerm || searchTerm || undefined;
@@ -936,6 +1086,8 @@ export default function TraySelectionScreen() {
                 numColumns={1}
                 contentContainerStyle={styles.levelListContent}
                 showsVerticalScrollIndicator={true}
+                scrollEnabled={false}
+                nestedScrollEnabled={true}
                 renderItem={({ item }) => {
                   // Use pre-fetched image URL if available
                   let imageUrl: string | undefined = levelImageUrls[item.level.toString()];
@@ -991,18 +1143,65 @@ export default function TraySelectionScreen() {
                           <Text style={styles.levelCardLoadingText}>Loading image...</Text>
                         </View>
                       ) : imageUrl ? (
-                        <Image
-                          source={{ uri: imageUrl }}
-                          style={styles.levelCardImage}
-                          resizeMode="cover"
-                          onError={(error) => {
-                            console.log('⚠️ [TraySelection] Image load error for level', item.level, ':', error.nativeEvent.error);
-                            console.log('⚠️ [TraySelection] Failed image URL:', imageUrl);
-                          }}
-                          onLoad={() => {
-                            console.log('✅ [TraySelection] Image loaded successfully for level', item.level);
-                          }}
-                        />
+                        <View style={styles.levelCardImageContainer}>
+                          <Image
+                            source={{ uri: imageUrl }}
+                            style={styles.levelCardImage}
+                            resizeMode="cover"
+                            onError={(error) => {
+                              console.log('⚠️ [TraySelection] Image load error for level', item.level, ':', error.nativeEvent.error);
+                              console.log('⚠️ [TraySelection] Failed image URL:', imageUrl);
+                            }}
+                            onLoad={(e) => {
+                              // Get image dimensions from the event
+                              const source = e.nativeEvent.source || {};
+                              let width = source.width || e.nativeEvent.width;
+                              let height = source.height || e.nativeEvent.height;
+                              
+                              // Fallback: Try to get dimensions from the Image element itself (web)
+                              if ((!width || !height) && Platform.OS === 'web') {
+                                const target = e.target as HTMLImageElement;
+                                if (target && target.naturalWidth && target.naturalHeight) {
+                                  width = target.naturalWidth;
+                                  height = target.naturalHeight;
+                                }
+                              }
+                              
+                              if (width && height) {
+                                setLevelImageDimensions(prev => ({
+                                  ...prev,
+                                  [item.level.toString()]: { width, height },
+                                }));
+                                console.log('✅ [TraySelection] Image loaded successfully for level', item.level, `(${width}x${height})`);
+                              } else {
+                                // Fallback: Try Image.getSize
+                                Image.getSize(
+                                  imageUrl,
+                                  (imgWidth, imgHeight) => {
+                                    setLevelImageDimensions(prev => ({
+                                      ...prev,
+                                      [item.level.toString()]: { width: imgWidth, height: imgHeight },
+                                    }));
+                                    console.log('✅ [TraySelection] Image dimensions from getSize for level', item.level, `(${imgWidth}x${imgHeight})`);
+                                  },
+                                  (error) => {
+                                    console.warn('⚠️ [TraySelection] Failed to get image size for level', item.level, error);
+                                  }
+                                );
+                              }
+                            }}
+                          />
+                          {/* Guide Frame Overlay - Always visible when image is loaded */}
+                          {levelImageDimensions[item.level.toString()] && (
+                            <PolygonOverlay
+                              polygons={[]} // No polygons, just show guide frame
+                              imageWidth={levelImageDimensions[item.level.toString()].width}
+                              imageHeight={levelImageDimensions[item.level.toString()].height}
+                              containerStyle={styles.levelCardGuideFrame}
+                              showGuideFrame={true} // Always show guide frame
+                            />
+                          )}
+                        </View>
                       ) : (
                         <View style={styles.levelCardPlaceholder}>
                           <Text style={styles.levelCardPlaceholderText}>Level {item.level}</Text>
@@ -1306,10 +1505,22 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 8,
   },
-  levelCardImage: {
+  levelCardImageContainer: {
     width: '100%',
     height: '100%',
     position: 'absolute',
+  },
+  levelCardImage: {
+    width: '100%',
+    height: '100%',
+  },
+  levelCardGuideFrame: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    pointerEvents: 'none',
   },
   levelCardLoading: {
     width: '100%',
