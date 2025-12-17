@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
+  Pressable,
   TextInput,
   Alert,
   ActivityIndicator,
@@ -75,19 +76,21 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       height: displayedHeight,
     });
     
-    console.log('📐 [TestValidationCard] Calculated displayed layout:', {
-      container: { width: containerWidth, height: containerHeight },
-      image: { width: imgWidth, height: imgHeight, aspect: imgAspect.toFixed(4) },
-      displayed: { x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight },
-    });
+    // REMOVED: Excessive layout logging - was causing too much noise
+    // console.log('📐 [TestValidationCard] Calculated displayed layout:', {
+    //   container: { width: containerWidth, height: containerHeight },
+    //   image: { width: imgWidth, height: imgHeight, aspect: imgAspect.toFixed(4) },
+    //   displayed: { x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight },
+    // });
   };
 
   const pickImage = async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        quality: 0.9,
+        allowsEditing: false, // Disable editing to avoid loading full-res image into memory
+        quality: 1, // Get original quality, we'll compress later
+        exif: false, // Don't load EXIF data to reduce memory usage
         base64: false, // We'll convert to base64 manually
       });
 
@@ -123,31 +126,133 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
   const imageToBase64 = async (uri: string): Promise<string> => {
     try {
-      // Use expo-file-system for React Native, or fetch for web
-      if (Platform.OS === 'web') {
-        const response = await fetch(uri);
-        const blob = await response.blob();
-        
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const base64String = reader.result as string;
-            // Remove data URL prefix if present
-            const base64 = base64String.includes(',') 
-              ? base64String.split(',')[1] 
-              : base64String;
-            resolve(base64);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
+      // CRITICAL: Compress and resize image before sending to avoid 413 errors
+      // Lambda Function URLs have a 6MB limit, so we need to compress
+      console.log('🔄 [TestValidationCard] Compressing image before conversion...');
+      console.log('🔵 [TestValidationCard] Platform.OS:', Platform.OS);
+      console.log('🔵 [TestValidationCard] typeof document:', typeof document);
+      
+      // ALWAYS use web path if document exists (more reliable than Platform.OS)
+      if (Platform.OS === 'web' || typeof document !== 'undefined') {
+        console.log('✅ [TestValidationCard] Using WEB compression path (canvas)');
+        // For web, use canvas to compress
+        try {
+          const response = await fetch(uri);
+          const blob = await response.blob();
+          
+          // Use HTMLImageElement, not React Native Image
+          const img = document.createElement('img');
+          
+          return new Promise((resolve, reject) => {
+            img.onload = () => {
+              try {
+                const canvas = document.createElement('canvas');
+                // Resize to max 3024x2268 (7MP) to keep under 6MB limit
+                const maxWidth = 3024;
+                const maxHeight = 2268;
+                let width = img.naturalWidth || img.width;
+                let height = img.naturalHeight || img.height;
+                
+                if (width > maxWidth || height > maxHeight) {
+                  const ratio = Math.min(maxWidth / width, maxHeight / height);
+                  width = Math.round(width * ratio);
+                  height = Math.round(height * ratio);
+                }
+                
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                  reject(new Error('Could not get canvas context'));
+                  return;
+                }
+                
+                ctx.drawImage(img, 0, 0, width, height);
+                
+                // Compress to JPEG with 85% quality
+                canvas.toBlob(
+                  (compressedBlob) => {
+                    if (!compressedBlob) {
+                      reject(new Error('Failed to compress image'));
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                      try {
+                        const base64String = reader.result as string;
+                        const base64 = base64String.includes(',') 
+                          ? base64String.split(',')[1] 
+                          : base64String;
+                        const sizeMB = (base64.length * 3) / 4 / (1024 * 1024);
+                        console.log(`✅ [TestValidationCard] Image compressed: ${sizeMB.toFixed(2)}MB (${width}x${height})`);
+                        resolve(base64);
+                      } catch (e) {
+                        reject(e);
+                      }
+                    };
+                    reader.onerror = (err) => {
+                      console.error('🔴 [TestValidationCard] FileReader error:', err);
+                      reject(err);
+                    };
+                    reader.readAsDataURL(compressedBlob);
+                  },
+                  'image/jpeg',
+                  0.85 // 85% quality
+                );
+              } catch (e) {
+                console.error('🔴 [TestValidationCard] Canvas processing error:', e);
+                reject(e);
+              }
+            };
+            img.onerror = (error) => {
+              console.error('🔴 [TestValidationCard] Image load error:', error);
+              reject(new Error('Failed to load image'));
+            };
+            img.src = URL.createObjectURL(blob);
+          });
+        } catch (error) {
+          console.error('🔴 [TestValidationCard] Fetch/blob error:', error);
+          throw error;
+        }
       } else {
-        // For React Native, use expo-file-system
-        const FileSystem = require('expo-file-system/legacy');
-        const base64 = await FileSystem.readAsStringAsync(uri, {
-          encoding: 'base64' as any,
-        });
-        return base64;
+        // For React Native ONLY - never execute on web
+        console.log('✅ [TestValidationCard] Using NATIVE compression path (expo-image-manipulator)');
+        
+        // This should NEVER execute on web - if it does, something is wrong
+        if (typeof document !== 'undefined') {
+          throw new Error('Native code path executed on web - this should never happen!');
+        }
+        
+        try {
+          // Use dynamic import to avoid bundling issues on web
+          const ImageManipulator = await import('expo-image-manipulator');
+          const manipulated = await ImageManipulator.default.manipulateAsync(
+            uri,
+            [
+              { resize: { width: 3024 } }, // Resize to max 3024px width (maintains aspect ratio)
+            ],
+            {
+              compress: 0.85, // 85% quality
+              format: ImageManipulator.default.SaveFormat.JPEG,
+            }
+          );
+          
+          const FileSystem = require('expo-file-system/legacy');
+          const base64 = await FileSystem.readAsStringAsync(manipulated.uri, {
+            encoding: 'base64' as any,
+          });
+          const sizeMB = (base64.length * 3) / 4 / (1024 * 1024);
+          console.log(`✅ [TestValidationCard] Image compressed: ${sizeMB.toFixed(2)}MB`);
+          return base64;
+        } catch (error) {
+          // Fallback: if expo-image-manipulator fails, try direct conversion
+          console.warn('⚠️ [TestValidationCard] ImageManipulator failed, using direct conversion:', error);
+          const FileSystem = require('expo-file-system/legacy');
+          const base64 = await FileSystem.readAsStringAsync(uri, {
+            encoding: 'base64' as any,
+          });
+          return base64;
+        }
       }
     } catch (error) {
       console.error('Error converting image to base64:', error);
@@ -161,21 +266,24 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       return;
     }
     
-    console.log('🧪 [TestValidationCard] Test with image:', {
-      trayType,
-      level,
-      hasImage: !!selectedImage,
-    });
+    // REMOVED: Excessive logging
     
     Alert.alert('Info', 'Image selected and ready for validation');
   };
 
   const runValidation = async () => {
+    console.log('🔵 [TestValidationCard] Validate button clicked');
+
     if (!selectedImage || !trayType) {
+      console.warn('⚠️ [TestValidationCard] Missing required fields:', {
+        selectedImage: !!selectedImage,
+        trayType: !!trayType,
+      });
       Alert.alert('Error', 'Please select an image and enter tray type');
       return;
     }
 
+    console.log('✅ [TestValidationCard] Starting validation...');
     setIsProcessing(true);
     setValidationError(null);
     setValidationResults(null);
@@ -211,13 +319,47 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       setProgress('10:10');
     } catch (error: any) {
       console.error('🔴 [TestValidationCard] Validation error:', error);
-      const errorMessage = error?.message || 'Validation failed';
+      
+      // Handle token expiration
+      if (error?.shouldRelogin || error?.status === 401 || error?.code === 'UNAUTHORIZED') {
+        Alert.alert(
+          'Session Expired',
+          'Your session has expired. Please log in again.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                // Navigate to login - the parent component should handle this
+                // For now, just show the error
+                setValidationError('Session expired. Please log in again.');
+              },
+            },
+          ]
+        );
+        setValidationError('Session expired. Please log in again.');
+        return;
+      }
+      
+      // Create a more detailed error message
+      let errorMessage = 'Validation failed';
+      if (error?.status === 405) {
+        errorMessage = 'Method Not Allowed (405). The endpoint may not accept POST requests.';
+      } else if (error?.status === 404) {
+        errorMessage = 'Endpoint not found (404). Check if the ML Lambda is deployed correctly.';
+      } else if (error?.message) {
+        errorMessage = error.message;
+      } else if (error?.code) {
+        errorMessage = `Error: ${error.code}`;
+      }
+      
       setValidationError(errorMessage);
       Alert.alert('Validation Error', errorMessage);
     } finally {
       setIsProcessing(false);
     }
   };
+
+  // REMOVED: Excessive render logging - was causing too much noise
 
   return (
     <View style={styles.card}>
@@ -335,7 +477,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                     
                     if (width && height) {
                       setImageDimensions({ width, height });
-                      console.log('✅ Image loaded with dimensions:', { width, height });
+                      // REMOVED: Excessive logging - only log if there's an issue
                       
                       // Recalculate displayed layout if we have container dimensions
                       if (containerDimensions) {
@@ -356,24 +498,25 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                   const backendDims = validationResults?.image_dimensions;
                   const finalDims = backendDims || imageDimensions;
                   
-                  if (backendDims && imageDimensions && 
-                      (backendDims.width !== imageDimensions.width || backendDims.height !== imageDimensions.height)) {
-                    console.warn('⚠️ [TestValidationCard] Dimension mismatch! Backend:', backendDims, 'Detected:', imageDimensions);
-                  }
+                  // REMOVED: Dimension mismatch warning (was firing on every render)
+                  // Backend dimensions are correct (from actual image processing)
+                  // Frontend detected dimensions are from displayed image (may differ due to scaling)
                   
-                  return finalDims && displayedImageLayout ? (
-                    <PolygonOverlay
-                      polygons={[]} // No polygons yet, just show guide frame
-                      imageWidth={finalDims.width}
-                      imageHeight={finalDims.height}
-                      displayedLayout={displayedImageLayout}
-                      containerStyle={styles.polygonOverlay}
-                      showGuideFrame={true} // Always show guide frame
-                    />
-                  ) : null;
+                  // TEMPORARILY DISABLED - PolygonOverlay was blocking button clicks and causing excessive re-renders
+                  return null;
+                  // return finalDims && displayedImageLayout ? (
+                  //   <PolygonOverlay
+                  //     polygons={[]} // No polygons yet, just show guide frame
+                  //     imageWidth={finalDims.width}
+                  //     imageHeight={finalDims.height}
+                  //     displayedLayout={displayedImageLayout}
+                  //     containerStyle={styles.polygonOverlay}
+                  //     showGuideFrame={true} // Always show guide frame
+                  //   />
+                  // ) : null;
                 })()}
-                {/* Polygon Overlays using SVG */}
-                {validationResults?.raw_results && validationResults.raw_results.length > 0 && imageDimensions && (
+                {/* Polygon Overlays using SVG - TEMPORARILY DISABLED FOR DEBUGGING */}
+                {false && validationResults?.raw_results && validationResults.raw_results.length > 0 && imageDimensions && (
                   <Svg 
                     style={styles.polygonOverlay} 
                     pointerEvents={Platform.OS === 'web' ? 'auto' : 'none'}
@@ -500,13 +643,38 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             <Text style={styles.buttonText}>📷 Test with Image</Text>
           </TouchableOpacity>
           
-          <TouchableOpacity
-            style={[styles.button, styles.buttonSuccess, (!selectedImage || !trayType || isProcessing) && styles.buttonDisabled]}
-            onPress={runValidation}
+          <Pressable
+            style={({ pressed }) => [
+              styles.button, 
+              styles.buttonSuccess, 
+              (!selectedImage || !trayType || isProcessing) && styles.buttonDisabled,
+              pressed && { opacity: 0.7 }
+            ]}
+            onPress={() => {
+              if (!selectedImage || !trayType || isProcessing) {
+                Alert.alert('Cannot Validate', `Missing: ${!selectedImage ? 'Image ' : ''}${!trayType ? 'Tray Type' : ''}`);
+                return;
+              }
+              
+              runValidation();
+            }}
             disabled={!selectedImage || !trayType || isProcessing}
+            // Web-specific: also handle onClick for web compatibility
+            {...(Platform.OS === 'web' && {
+              onClick: (e: any) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!selectedImage || !trayType || isProcessing) {
+                  return;
+                }
+                runValidation();
+              }
+            })}
           >
-            <Text style={styles.buttonText}>✅ Validate</Text>
-          </TouchableOpacity>
+            <Text style={styles.buttonText}>
+              ✅ Validate {(!selectedImage || !trayType || isProcessing) ? '(Disabled)' : ''}
+            </Text>
+          </Pressable>
         </View>
 
         {/* Results Card */}

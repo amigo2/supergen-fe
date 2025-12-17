@@ -31,9 +31,10 @@ const getDefaultApiUrl = () => {
     console.log('🔵 [Config] Using default localhost API URL');
     return 'http://localhost:5003';
   }
-  // Production: use env var, Lambda Function URL, or default
+  // Production: use env var, Lambda Function URL, or default to API Lambda
   // Lambda Function URL will be set via environment variable in production
-  return process.env.EXPO_PUBLIC_API_URL || process.env.EXPO_PUBLIC_LAMBDA_FUNCTION_URL || 'https://api.scalpel.ai';
+  // Default to API Lambda Function URL (not ML Lambda - that's for validation endpoints)
+  return process.env.EXPO_PUBLIC_API_URL || process.env.EXPO_PUBLIC_LAMBDA_FUNCTION_URL || 'https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws';
 };
 
 // Get ML Lambda URL (for validation endpoints) - defaults to local ML service in dev
@@ -59,13 +60,14 @@ const getMlApiUrl = () => {
     return 'http://localhost:5004';
   }
   
-  // Production: use env var, Lambda Function URL, or fallback to API URL
+  // Production: use env var, Lambda Function URL, or fallback to ML Lambda URL
   const mlUrl = process.env.EXPO_PUBLIC_ML_API_URL || process.env.EXPO_PUBLIC_ML_LAMBDA_FUNCTION_URL;
   if (mlUrl) {
     return mlUrl;
   }
-  // Fallback to regular API URL (if ML endpoints are on same Lambda)
-  return getDefaultApiUrl();
+  // Fallback to ML Lambda Function URL (validation endpoints are on ML Lambda, not API Lambda)
+  console.log('⚠️ [Config] ML API URL not set in env vars, using hardcoded ML Lambda URL');
+  return 'https://g2wgmpepfskfs4ayfrbw4kln6i0brcdy.lambda-url.eu-west-2.on.aws';
 };
 
 export const APP_CONFIG = {

@@ -108,8 +108,20 @@ export class AuthService {
       // Pool ID is like "eu-west-2_meYJjtzmQ"
       // Domain should be pool ID in lowercase with underscore removed: "eu-west-2meyjjtzmq"
       // Then full URL: "eu-west-2meyjjtzmq.auth.eu-west-2.amazoncognito.com"
-      const domainPart = this.config.userPoolId.toLowerCase().replace(/_/g, '');
+      const userPoolId = (this.config.userPoolId || '').trim();
+      const domainPart = userPoolId.toLowerCase().replace(/_/g, '');
       hostedUiBase = `https://${domainPart}.auth.${this.config.region}.amazoncognito.com`;
+      
+      // CRITICAL DEBUG: Log domain construction to catch the bug
+      console.log('🔵 [Auth] Domain construction DEBUG:', {
+        rawUserPoolId: this.config.userPoolId,
+        cleanedUserPoolId: userPoolId,
+        domainPart,
+        region: this.config.region,
+        constructedUrl: hostedUiBase,
+        expectedUrl: 'https://eu-west-2meyjjtzmq.auth.eu-west-2.amazoncognito.com',
+        matches: hostedUiBase === 'https://eu-west-2meyjjtzmq.auth.eu-west-2.amazoncognito.com',
+      });
     }
     
     // Extract just the domain part for logging

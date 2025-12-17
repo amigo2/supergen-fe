@@ -25,11 +25,40 @@ export default function CameraScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [isCapturing, setIsCapturing] = useState(false);
   const [networkType, setNetworkType] = useState<'wifi' | '4g' | '5g' | 'unknown'>('unknown');
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
   const cameraRef = useRef<CameraView>(null);
 
   useEffect(() => {
     // Get network type for adaptive resolution
     getNetworkType().then(setNetworkType);
+
+    // Get available picture sizes and set to maximum resolution
+    const setupCameraResolution = async () => {
+      if (cameraRef.current) {
+        try {
+          // Get available picture sizes (no argument - returns all available sizes)
+          const sizes = await cameraRef.current.getAvailablePictureSizesAsync();
+          console.log('📸 Available picture sizes:', sizes);
+          
+          if (sizes && sizes.length > 0) {
+            // Find the highest resolution by calculating total pixels
+            const highestSize = sizes.reduce((max, current) => {
+              const maxParts = max.split('x');
+              const currentParts = current.split('x');
+              const maxPixels = parseInt(maxParts[0]) * parseInt(maxParts[1]);
+              const currentPixels = parseInt(currentParts[0]) * parseInt(currentParts[1]);
+              return currentPixels > maxPixels ? current : max;
+            });
+            
+            console.log('✅ Setting picture size to maximum:', highestSize);
+            setPictureSize(highestSize);
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to get available picture sizes:', error);
+          // Continue without setting pictureSize - expo-camera will use default
+        }
+      }
+    };
 
     // Lock screen orientation to landscape (horizontal)
     const lockOrientation = async () => {
@@ -41,6 +70,7 @@ export default function CameraScreen() {
     };
 
     lockOrientation();
+    setupCameraResolution();
 
     // Unlock orientation when component unmounts
     return () => {
@@ -63,28 +93,55 @@ export default function CameraScreen() {
     setIsCapturing(true);
 
     try {
-      // Get optimal resolution based on network
-      const resolution = getOptimalResolution(networkType);
-      
-      // Take picture with high resolution
+      // Take picture at MAXIMUM resolution using pictureSize setting
+      // pictureSize is set on CameraView component to the highest available resolution
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.9, // High quality for capture (will be compressed later)
+        quality: 1.0, // Maximum quality for initial capture
         base64: false, // We'll process it separately
-        skipProcessing: false,
-        // Note: expo-camera doesn't directly support setting resolution,
-        // but we'll resize during processing
+        skipProcessing: false, // Let camera do initial processing
+        // Note: pictureSize is set on CameraView component, not here
       });
 
       if (!photo) {
         throw new Error('Failed to capture image');
       }
 
-      // Process image: compress and prepare for upload
+      console.log('📸 Image captured at native resolution:', {
+        width: photo.width,
+        height: photo.height,
+        uri: photo.uri.substring(0, 50) + '...',
+        aspectRatio: (photo.width / photo.height).toFixed(2),
+      });
+      
+      // Warn if resolution is too low (below minimum required for ML models)
+      if (photo.width < 3000 || photo.height < 2000) {
+        console.warn('⚠️ [Camera] Captured resolution is lower than expected:', {
+          captured: `${photo.width}x${photo.height}`,
+          expected: '4032x3024 or higher (minimum 3024x2268)',
+          note: 'expo-camera may be capturing at preview resolution. Consider using expo-image-picker with camera mode for higher resolution.',
+        });
+      }
+
+      // Get optimal resolution based on network (for compression target)
+      const resolution = getOptimalResolution(networkType);
+      
+      // Process image: resize to optimal resolution and compress (like test image)
+      // This matches the test validation card's compression logic
+      // Note: If captured resolution is lower than target, we'll upscale (not ideal but better than nothing)
       const processed = await processCapturedImage(photo.uri, {
-        quality: 0.87, // 87% JPEG quality (between 85-90%)
-        maxWidth: resolution.width,
+        quality: 0.85, // 85% JPEG quality (matches test validation card)
+        maxWidth: resolution.width, // Max 4032x3024 or 5472x3648
         maxHeight: resolution.height,
       });
+      
+      // Warn if we had to upscale
+      if (photo.width < processed.width || photo.height < processed.height) {
+        console.warn('⚠️ [Camera] Image was upscaled:', {
+          original: `${photo.width}x${photo.height}`,
+          processed: `${processed.width}x${processed.height}`,
+          note: 'Upscaling reduces quality. Consider using expo-image-picker with camera mode for native high-resolution capture.',
+        });
+      }
 
       console.log('📸 Image captured:', {
         dimensions: `${processed.width}x${processed.height}`,
@@ -148,6 +205,7 @@ export default function CameraScreen() {
         style={styles.camera}
         facing={facing}
         mode="picture"
+        pictureSize={pictureSize} // Set to maximum available resolution
       />
       
       {/* Overlay using absolute positioning (CameraView doesn't support children) */}

@@ -43,16 +43,15 @@ export function getOptimalResolution(networkType: 'wifi' | '4g' | '5g' | 'unknow
   switch (networkType) {
     case 'wifi':
     case '5g':
-      // Full resolution - best quality
-      return { width: 4032, height: 3024 }; // 12MP optimal
-      // Alternative: { width: 5472, height: 3648 } for 20MP maximum
+      // Maximum resolution - best quality (20MP)
+      return { width: 5472, height: 3648 }; // 20MP maximum
     case '4g':
-      // High resolution - good quality
+      // High resolution - good quality (12MP)
       return { width: 4032, height: 3024 }; // 12MP
     case 'unknown':
     default:
-      // Default to high resolution
-      return { width: 4032, height: 3024 };
+      // Default to maximum resolution
+      return { width: 5472, height: 3648 }; // 20MP maximum
   }
 }
 
@@ -75,34 +74,79 @@ export async function processCapturedImage(
     { format: ImageManipulator.SaveFormat.JPEG }
   );
 
-  // Calculate resize if needed (but don't go below 3024x2268)
+  // Calculate resize if needed
+  // Strategy: Ensure minimum resolution for ML models, then resize to optimal if larger
+  // CRITICAL: ML models require minimum 3024x2268 (7MP) for accurate inference
+  const minWidth = 3024;
+  const minHeight = 2268;
+  
   let resizeWidth = imageInfo.width;
   let resizeHeight = imageInfo.height;
+  const aspectRatio = imageInfo.width / imageInfo.height;
 
-  if (imageInfo.width > maxWidth || imageInfo.height > maxHeight) {
-    const aspectRatio = imageInfo.width / imageInfo.height;
+  // PRIORITY 1: Upscale if below minimum resolution (required for ML models)
+  // This handles cases where expo-camera captures at preview resolution instead of max photo resolution
+  if (imageInfo.width < minWidth || imageInfo.height < minHeight) {
+    console.warn('⚠️ [imageUtils] Image below minimum resolution, upscaling:', {
+      original: `${imageInfo.width}x${imageInfo.height}`,
+      minimum: `${minWidth}x${minHeight}`,
+      note: 'expo-camera may have captured at preview resolution. Upscaling to meet ML model requirements.',
+    });
     
-    if (imageInfo.width > imageInfo.height) {
-      resizeWidth = Math.min(imageInfo.width, maxWidth);
+    // Upscale to minimum while maintaining aspect ratio
+    if (aspectRatio > (minWidth / minHeight)) {
+      // Wider than minimum aspect - use minWidth
+      resizeWidth = minWidth;
       resizeHeight = Math.round(resizeWidth / aspectRatio);
     } else {
-      resizeHeight = Math.min(imageInfo.height, maxHeight);
+      // Taller than minimum aspect - use minHeight
+      resizeHeight = minHeight;
       resizeWidth = Math.round(resizeHeight * aspectRatio);
     }
-
-    // Ensure minimum resolution (7MP = 3024x2268)
-    const minWidth = 3024;
-    const minHeight = 2268;
     
+    console.log('✅ [imageUtils] Upscaled to minimum:', {
+      original: `${imageInfo.width}x${imageInfo.height}`,
+      upscaled: `${resizeWidth}x${resizeHeight}`,
+    });
+  }
+  
+  // PRIORITY 2: Downscale if larger than optimal resolution (for upload size management)
+  // This preserves maximum quality while allowing compression for upload
+  if (resizeWidth > maxWidth || resizeHeight > maxHeight) {
+    if (resizeWidth > resizeHeight) {
+      // Landscape: constrain by width
+      resizeWidth = Math.min(resizeWidth, maxWidth);
+      resizeHeight = Math.round(resizeWidth / aspectRatio);
+    } else {
+      // Portrait: constrain by height
+      resizeHeight = Math.min(resizeHeight, maxHeight);
+      resizeWidth = Math.round(resizeHeight * aspectRatio);
+    }
+    
+    // Ensure we don't go below minimum after downscaling
     if (resizeWidth < minWidth || resizeHeight < minHeight) {
-      if (resizeWidth < resizeHeight) {
-        resizeHeight = Math.round((resizeWidth / minWidth) * minHeight);
+      const currentAspect = resizeWidth / resizeHeight;
+      const minAspect = minWidth / minHeight;
+      
+      if (currentAspect > minAspect) {
         resizeWidth = minWidth;
+        resizeHeight = Math.round(resizeWidth / currentAspect);
       } else {
-        resizeWidth = Math.round((resizeHeight / minHeight) * minWidth);
         resizeHeight = minHeight;
+        resizeWidth = Math.round(resizeHeight * currentAspect);
       }
     }
+  }
+  
+  // Log resize decision
+  if (resizeWidth !== imageInfo.width || resizeHeight !== imageInfo.height) {
+    console.log('📐 [imageUtils] Resizing image:', {
+      original: `${imageInfo.width}x${imageInfo.height}`,
+      resized: `${resizeWidth}x${resizeHeight}`,
+      maxTarget: `${maxWidth}x${maxHeight}`,
+    });
+  } else {
+    console.log('✅ [imageUtils] Keeping original resolution:', `${imageInfo.width}x${imageInfo.height}`);
   }
 
   // Compress image with quality 85-90%

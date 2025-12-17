@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 13.2.0"
+    "version": ">= 13.2.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
@@ -14,23 +15,36 @@
       "distribution": "store",
       "ios": {
         "simulator": false,
-        "buildConfiguration": "Release"
+        "buildConfiguration": "Release",
+        "autoIncrement": true
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws",
-        "EXPO_PUBLIC_LAMBDA_FUNCTION_URL": "https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws"
+        "EXPO_PUBLIC_LAMBDA_FUNCTION_URL": "https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws",
+        "EXPO_PUBLIC_ML_API_URL": "https://g2wgmpepfskfs4ayfrbw4kln6i0brcdy.lambda-url.eu-west-2.on.aws",
+        "EXPO_PUBLIC_ML_LAMBDA_FUNCTION_URL": "https://g2wgmpepfskfs4ayfrbw4kln6i0brcdy.lambda-url.eu-west-2.on.aws"
       }
     },
     "production": {
       "distribution": "store",
       "ios": {
-        "buildConfiguration": "Release"
+        "buildConfiguration": "Release",
+        "autoIncrement": true
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws",
-        "EXPO_PUBLIC_LAMBDA_FUNCTION_URL": "https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws"
+        "EXPO_PUBLIC_LAMBDA_FUNCTION_URL": "https://kxttz3ig5h7pqelhipskxzgcli0tjpgm.lambda-url.eu-west-2.on.aws",
+        "EXPO_PUBLIC_ML_API_URL": "https://g2wgmpepfskfs4ayfrbw4kln6i0brcdy.lambda-url.eu-west-2.on.aws",
+        "EXPO_PUBLIC_ML_LAMBDA_FUNCTION_URL": "https://g2wgmpepfskfs4ayfrbw4kln6i0brcdy.lambda-url.eu-west-2.on.aws"
       }
     }
   },
+  "submit": {
+    "preview": {
+      "ios": {}
+    },
+    "production": {
+      "ios": {}
+    }
+  }
 }
-

@@ -139,6 +139,17 @@ export default function AuthCallback() {
         const hostedUiDomain = `${domainPart}.auth.${config.region}.amazoncognito.com`;
         const hostedUiBase = `https://${hostedUiDomain}`;
         
+        // CRITICAL DEBUG: Log domain construction in callback
+        console.log('🔵 [Auth Callback] Domain construction DEBUG:', {
+          rawUserPoolId: config.userPoolId,
+          domainPart,
+          region: config.region,
+          hostedUiDomain,
+          hostedUiBase,
+          expectedUrl: 'https://eu-west-2meyjjtzmq.auth.eu-west-2.amazoncognito.com',
+          matches: hostedUiBase === 'https://eu-west-2meyjjtzmq.auth.eu-west-2.amazoncognito.com',
+        });
+        
         // Build redirect URI (must match the one used in login)
         let redirectUri: string;
         if (Platform.OS === 'web') {

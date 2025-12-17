@@ -233,19 +233,28 @@ export class ValidationService {
   async runValidation(request: ValidationRunRequest): Promise<ValidationRunResponse> {
     try {
       const imageSizeMB = ((request.image_data.length * 3) / 4 / (1024 * 1024)).toFixed(2);
+      // Log ML API base URL (access via APP_CONFIG since baseURL is private)
+      const { APP_CONFIG } = await import('../utils/config');
       console.log('🔵 [ValidationService] Running validation...', {
         tray_type: request.tray_type,
         level: request.level,
         image_size: `${imageSizeMB}MB`,
+        mlApiBaseUrl: APP_CONFIG.mlApiBaseUrl,
       });
 
       // Use ML API client for validation endpoints (they're on ML Lambda)
       // Use mobile-friendly endpoint that accepts tray_type, level, image_data
       // Note: This endpoint returns a streaming response, so we need to parse it
+      const endpoint = '/api/v2/validations/runs/compat-mobile';
+      const fullUrl = `${APP_CONFIG.mlApiBaseUrl}${endpoint}`;
+      console.log('🔵 [ValidationService] Calling ML endpoint:', fullUrl);
+      
       const response = await mlApiClient.post(
-        '/api/v2/validations/runs/compat-mobile',
+        endpoint,
         request
       );
+      
+      console.log('🔵 [ValidationService] Received response, type:', typeof response);
 
       // Parse streaming response format: "0:10\n1:10\n...\n10:10\n[{...}]\n"
       // This matches exactly how tray_builder parses the /compat endpoint
@@ -373,6 +382,16 @@ export class ValidationService {
       } as ValidationRunResponse;
     } catch (error: any) {
       console.error('🔴 [ValidationService] Validation failed:', error);
+      
+      // Handle 401 Unauthorized (token expired)
+      if (error.status === 401 || error.code === 'UNAUTHORIZED') {
+        throw {
+          ...error,
+          message: 'Your session has expired. Please log in again.',
+          shouldRelogin: true,
+        };
+      }
+      
       throw error;
     }
   }

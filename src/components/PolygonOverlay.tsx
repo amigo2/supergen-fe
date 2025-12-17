@@ -121,15 +121,15 @@ export default function PolygonOverlay({
       height: displayedLayout.height,
     };
     
-    // Debug: Log layout info
-    console.log('🔍 [PolygonOverlay] SVG layout:', {
-      imageDimensions: { width: imageWidth, height: imageHeight },
-      displayedLayout,
-      svgSize: { width: svgWidth, height: svgHeight },
-      viewBox: `0 0 ${imageWidth} ${imageHeight}`,
-      aspectRatioImage: imageWidth / imageHeight,
-      aspectRatioDisplayed: displayedLayout.width / displayedLayout.height,
-    });
+    // REMOVED: Excessive logging - was causing thousands of logs per second
+    // console.log('🔍 [PolygonOverlay] SVG layout:', {
+    //   imageDimensions: { width: imageWidth, height: imageHeight },
+    //   displayedLayout,
+    //   svgSize: { width: svgWidth, height: svgHeight },
+    //   viewBox: `0 0 ${imageWidth} ${imageHeight}`,
+    //   aspectRatioImage: imageWidth / imageHeight,
+    //   aspectRatioDisplayed: displayedLayout.width / displayedLayout.height,
+    // });
   } else {
     // Fallback: fill container (shouldn't happen on mobile with proper setup)
     svgWidth = "100%";
@@ -138,7 +138,7 @@ export default function PolygonOverlay({
   }
 
   return (
-    <View style={[styles.container, containerStyle]}>
+    <View style={[styles.container, containerStyle]} pointerEvents="none">
       <Svg
         width={svgWidth}
         height={svgHeight}

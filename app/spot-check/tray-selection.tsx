@@ -22,7 +22,6 @@ import { authService } from '../../src/services/authService';
 import { Tray, TrayInstance } from '../../src/types/validation';
 import LoadingScreen from '../../src/components/LoadingScreen';
 import ErrorScreen from '../../src/components/ErrorScreen';
-import TestValidationCard from '../../src/components/TestValidationCard';
 import PolygonOverlay from '../../src/components/PolygonOverlay';
 import { APP_CONFIG } from '../../src/utils/config';
 
@@ -803,6 +802,18 @@ export default function TraySelectionScreen() {
         )}
       </View>
 
+      {/* Quick Test with Image Button - Only show when viewing tray list */}
+      {!showInstances && !showLevels && (
+        <View style={[styles.scanButtonContainer, styles.contentPadding]}>
+          <TouchableOpacity
+            style={[styles.scanButton, styles.quickTestButton]}
+            onPress={() => router.push('/spot-check/test-validation')}
+          >
+            <Text style={styles.scanButtonText}>🧪 Quick test with image</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Scan Barcode Button - Only show when viewing tray list */}
       {!showInstances && !showLevels && (
         <View style={[styles.scanButtonContainer, styles.contentPadding]}>
@@ -836,10 +847,6 @@ export default function TraySelectionScreen() {
         </View>
       )}
 
-      {/* Test Validation Card - Only show when viewing tray list */}
-      {!showInstances && !showLevels && (
-        <TestValidationCard selectedClient={selectedClient || undefined} />
-      )}
 
       {/* Selection Summary - Only show when viewing tray list */}
       {!showInstances && !showLevels && (selectedTray || selectedInstance || selectedLevel !== null) && (
@@ -1029,15 +1036,7 @@ export default function TraySelectionScreen() {
             </TouchableOpacity>
           </View>
           {(() => {
-            // Debug: Log the tray data
-            console.log('🔵 [TraySelection] Selected tray levels:', {
-              hasLevels: !!selectedTray.levels,
-              levelsType: typeof selectedTray.levels,
-              levelsIsArray: Array.isArray(selectedTray.levels),
-              levelsKeys: selectedTray.levels ? Object.keys(selectedTray.levels) : [],
-              levelsValue: selectedTray.levels,
-              reference_path: selectedTray.reference_path,
-            });
+            // Debug logging removed to reduce console noise
 
             // Handle different level data structures
             let levelItems: Array<{ level: number; levelData: any }> = [];
@@ -1077,157 +1076,158 @@ export default function TraySelectionScreen() {
               }));
             }
 
-            console.log('🔵 [TraySelection] Level items to render:', levelItems.length);
+            // Reduced logging - only log if there's an issue
+            if (levelItems.length === 0) {
+              console.warn('⚠️ [TraySelection] No level items to render');
+            }
 
             return (
-              <FlatList
-                data={levelItems}
-                keyExtractor={(item) => `level-${item.level}`}
-                numColumns={1}
-                contentContainerStyle={styles.levelListContent}
-                showsVerticalScrollIndicator={true}
-                scrollEnabled={false}
-                nestedScrollEnabled={true}
-                renderItem={({ item }) => {
-                  // Use pre-fetched image URL if available
-                  let imageUrl: string | undefined = levelImageUrls[item.level.toString()];
-                  
-                  // If not pre-fetched, try to get from level data
-                  if (!imageUrl) {
-                    const levelData = item.levelData;
-                    let imagePath: string | undefined;
-                    
-                    if (levelData && typeof levelData === 'object' && levelData !== null) {
-                      imagePath = levelData.reference_path || 
-                                levelData.reference || 
-                                levelData.image || 
-                                levelData.imageUrl;
-                    }
-                    
-                    // Fallback to tray reference_path
-                    if (!imagePath) {
-                      imagePath = selectedTray.reference_path;
-                    }
-                    
-                    // Only use direct URLs, not API endpoints
-                    if (imagePath) {
-                      if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-                        // Already a full URL - use directly
-                        imageUrl = imagePath;
-                      } else if (imagePath.startsWith('s3://') || (imagePath.includes('/') && !imagePath.startsWith('http'))) {
-                        // S3 path or relative path - trigger async fetch
-                        // This will be handled by useEffect below
-                        imageUrl = undefined;
-                      } else {
-                        // Try to use as-is (might be a relative path that works)
-                        imageUrl = imagePath;
-                      }
-                    }
-                  }
-                  
-                  // Check if this image is currently loading
-                  const isFetching = loadingImages[item.level.toString()];
-                  
-                  return (
-                    <TouchableOpacity
-                      style={[
-                        styles.levelCard,
-                        selectedLevel === item.level && styles.levelCardSelected,
-                      ]}
-                      onPress={() => handleLevelSelect(item.level)}
-                      activeOpacity={0.8}
-                    >
-                      {isFetching ? (
-                        <View style={styles.levelCardLoading}>
-                          <ActivityIndicator size="large" color="#9333EA" />
-                          <Text style={styles.levelCardLoadingText}>Loading image...</Text>
-                        </View>
-                      ) : imageUrl ? (
-                        <View style={styles.levelCardImageContainer}>
-                          <Image
-                            source={{ uri: imageUrl }}
-                            style={styles.levelCardImage}
-                            resizeMode="cover"
-                            onError={(error) => {
-                              console.log('⚠️ [TraySelection] Image load error for level', item.level, ':', error.nativeEvent.error);
-                              console.log('⚠️ [TraySelection] Failed image URL:', imageUrl);
-                            }}
-                            onLoad={(e) => {
-                              // Get image dimensions from the event
-                              const source = e.nativeEvent.source || {};
-                              let width = source.width || e.nativeEvent.width;
-                              let height = source.height || e.nativeEvent.height;
-                              
-                              // Fallback: Try to get dimensions from the Image element itself (web)
-                              if ((!width || !height) && Platform.OS === 'web') {
-                                const target = e.target as HTMLImageElement;
-                                if (target && target.naturalWidth && target.naturalHeight) {
-                                  width = target.naturalWidth;
-                                  height = target.naturalHeight;
-                                }
-                              }
-                              
-                              if (width && height) {
-                                setLevelImageDimensions(prev => ({
-                                  ...prev,
-                                  [item.level.toString()]: { width, height },
-                                }));
-                                console.log('✅ [TraySelection] Image loaded successfully for level', item.level, `(${width}x${height})`);
-                              } else {
-                                // Fallback: Try Image.getSize
-                                Image.getSize(
-                                  imageUrl,
-                                  (imgWidth, imgHeight) => {
-                                    setLevelImageDimensions(prev => ({
-                                      ...prev,
-                                      [item.level.toString()]: { width: imgWidth, height: imgHeight },
-                                    }));
-                                    console.log('✅ [TraySelection] Image dimensions from getSize for level', item.level, `(${imgWidth}x${imgHeight})`);
-                                  },
-                                  (error) => {
-                                    console.warn('⚠️ [TraySelection] Failed to get image size for level', item.level, error);
-                                  }
-                                );
-                              }
-                            }}
-                          />
-                          {/* Guide Frame Overlay - Always visible when image is loaded */}
-                          {levelImageDimensions[item.level.toString()] && (
-                            <PolygonOverlay
-                              polygons={[]} // No polygons, just show guide frame
-                              imageWidth={levelImageDimensions[item.level.toString()].width}
-                              imageHeight={levelImageDimensions[item.level.toString()].height}
-                              containerStyle={styles.levelCardGuideFrame}
-                              showGuideFrame={true} // Always show guide frame
-                            />
-                          )}
-                        </View>
-                      ) : (
-                        <View style={styles.levelCardPlaceholder}>
-                          <Text style={styles.levelCardPlaceholderText}>Level {item.level}</Text>
-                          <Text style={styles.levelCardPlaceholderSubtext}>No image available</Text>
-                        </View>
-                      )}
-                      <View style={styles.levelCardOverlay}>
-                        <Text
-                          style={[
-                            styles.levelCardText,
-                            selectedLevel === item.level && styles.levelCardTextSelected,
-                          ]}
-                        >
-                          Level {item.level}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                }}
-                ListEmptyComponent={
+              <View style={styles.levelListContent}>
+                {levelItems.length === 0 ? (
                   <View style={styles.emptyContainer}>
                     <Text style={styles.emptyText}>No levels available for this tray</Text>
                     <Text style={styles.emptySubtext}>Tray ID: {selectedTray.id}</Text>
                   </View>
-                }
-              />
+                ) : (
+                  levelItems.map((item) => {
+                    // Use pre-fetched image URL if available
+                    let imageUrl: string | undefined = levelImageUrls[item.level.toString()];
+                    
+                    // If not pre-fetched, try to get from level data
+                    if (!imageUrl) {
+                      const levelData = item.levelData;
+                      let imagePath: string | undefined;
+                      
+                      if (levelData && typeof levelData === 'object' && levelData !== null) {
+                        imagePath = levelData.reference_path || 
+                                  levelData.reference || 
+                                  levelData.image || 
+                                  levelData.imageUrl;
+                      }
+                      
+                      // Fallback to tray reference_path
+                      if (!imagePath) {
+                        imagePath = selectedTray.reference_path;
+                      }
+                      
+                      // Only use direct URLs, not API endpoints
+                      if (imagePath) {
+                        if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+                          // Already a full URL - use directly
+                          imageUrl = imagePath;
+                        } else if (imagePath.startsWith('s3://') || (imagePath.includes('/') && !imagePath.startsWith('http'))) {
+                          // S3 path or relative path - trigger async fetch
+                          // This will be handled by useEffect below
+                          imageUrl = undefined;
+                        } else {
+                          // Try to use as-is (might be a relative path that works)
+                          imageUrl = imagePath;
+                        }
+                      }
+                    }
+                    
+                    // Check if this image is currently loading
+                    const isFetching = loadingImages[item.level.toString()];
+                    
+                    return (
+                      <TouchableOpacity
+                        key={`level-${item.level}`}
+                        style={[
+                          styles.levelCard,
+                          selectedLevel === item.level && styles.levelCardSelected,
+                        ]}
+                        onPress={() => handleLevelSelect(item.level)}
+                        activeOpacity={0.8}
+                      >
+                        {isFetching ? (
+                          <View style={styles.levelCardLoading}>
+                            <ActivityIndicator size="large" color="#9333EA" />
+                            <Text style={styles.levelCardLoadingText}>Loading image...</Text>
+                          </View>
+                        ) : imageUrl ? (
+                          <View style={styles.levelCardImageContainer}>
+                            <Image
+                              source={{ uri: imageUrl }}
+                              style={styles.levelCardImage}
+                              resizeMode="cover"
+                              onError={(error) => {
+                                console.log('⚠️ [TraySelection] Image load error for level', item.level, ':', error.nativeEvent.error);
+                                console.log('⚠️ [TraySelection] Failed image URL:', imageUrl);
+                              }}
+                              onLoad={(e) => {
+                                // Get image dimensions from the event
+                                const source = e.nativeEvent.source || {};
+                                let width = source.width || e.nativeEvent.width;
+                                let height = source.height || e.nativeEvent.height;
+                                
+                                // Fallback: Try to get dimensions from the Image element itself (web)
+                                if ((!width || !height) && Platform.OS === 'web') {
+                                  const target = e.target as HTMLImageElement;
+                                  if (target && target.naturalWidth && target.naturalHeight) {
+                                    width = target.naturalWidth;
+                                    height = target.naturalHeight;
+                                  }
+                                }
+                                
+                                if (width && height) {
+                                  setLevelImageDimensions(prev => ({
+                                    ...prev,
+                                    [item.level.toString()]: { width, height },
+                                  }));
+                                  console.log('✅ [TraySelection] Image loaded successfully for level', item.level, `(${width}x${height})`);
+                                } else {
+                                  // Fallback: Try Image.getSize
+                                  Image.getSize(
+                                    imageUrl,
+                                    (imgWidth, imgHeight) => {
+                                      setLevelImageDimensions(prev => ({
+                                        ...prev,
+                                        [item.level.toString()]: { width: imgWidth, height: imgHeight },
+                                      }));
+                                      // Reduced logging - only log errors
+                                      if (!imgWidth || !imgHeight) {
+                                        console.error('❌ [TraySelection] Failed to get image dimensions for level', item.level);
+                                      }
+                                    },
+                                    (error) => {
+                                      console.warn('⚠️ [TraySelection] Failed to get image size for level', item.level, error);
+                                    }
+                                  );
+                                }
+                              }}
+                            />
+                            {/* Guide Frame Overlay - Always visible when image is loaded */}
+                            {levelImageDimensions[item.level.toString()] && (
+                              <PolygonOverlay
+                                polygons={[]} // No polygons, just show guide frame
+                                imageWidth={levelImageDimensions[item.level.toString()].width}
+                                imageHeight={levelImageDimensions[item.level.toString()].height}
+                                containerStyle={styles.levelCardGuideFrame}
+                                showGuideFrame={true} // Always show guide frame
+                              />
+                            )}
+                          </View>
+                        ) : (
+                          <View style={styles.levelCardPlaceholder}>
+                            <Text style={styles.levelCardPlaceholderText}>Level {item.level}</Text>
+                            <Text style={styles.levelCardPlaceholderSubtext}>No image available</Text>
+                          </View>
+                        )}
+                        <View style={styles.levelCardOverlay}>
+                          <Text
+                            style={[
+                              styles.levelCardText,
+                              selectedLevel === item.level && styles.levelCardTextSelected,
+                            ]}
+                          >
+                            Level {item.level}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+              </View>
             );
           })()}
         </View>
@@ -1235,7 +1235,7 @@ export default function TraySelectionScreen() {
 
       {/* Validate Button - Only show when level is selected */}
       {showLevels && selectedTray && selectedLevel !== null && (
-        <View style={styles.contentPadding}>
+        <View style={[styles.contentPadding, styles.validateButtonContainer]}>
           <TouchableOpacity
             style={styles.validateButton}
             onPress={handleValidate}
@@ -1323,6 +1323,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 4,
+  },
+  quickTestButton: {
+    backgroundColor: '#10b981',
+    marginBottom: 12,
   },
   scanButtonText: {
     color: '#fff',
@@ -1478,7 +1482,7 @@ const styles = StyleSheet.create({
   levelListContent: {
     paddingHorizontal: 16,
     paddingVertical: 16,
-    paddingBottom: 20,
+    paddingBottom: 100, // Extra padding at bottom to ensure validate button is visible
   },
   levelCard: {
     width: '100%',
@@ -1618,14 +1622,18 @@ const styles = StyleSheet.create({
     color: '#9333EA',
     fontWeight: '700',
   },
+  validateButtonContainer: {
+    marginTop: 20,
+    marginBottom: 40, // Extra bottom padding to ensure button is visible
+  },
   validateButton: {
     backgroundColor: '#9333EA',
     paddingVertical: 18,
     paddingHorizontal: 32,
     borderRadius: 12,
     alignItems: 'center',
-    marginTop: 16,
-    marginBottom: 20,
+    marginTop: 0, // Removed marginTop since container has it
+    marginBottom: 0, // Removed marginBottom since container has it
     shadowColor: '#9333EA',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,

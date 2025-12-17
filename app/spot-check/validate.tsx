@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, Image, ActivityIndicator, TextInput } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAppDispatch } from '../../src/hooks/useAppDispatch';
@@ -62,7 +63,8 @@ export default function ValidateScreen() {
   const [displayedImageLayout, setDisplayedImageLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [containerLayout, setContainerLayout] = useState<{ width: number; height: number } | null>(null);
 
-  // Run validation when screen loads (if image exists and validation not run yet)
+  // Track if validation has been run (either from scanning page or manually)
+  // Note: Validation should be run on scanning page, not here
   const [hasRunValidation, setHasRunValidation] = useState(false);
 
   // Calculate where the image is actually displayed (with resizeMode="contain")
@@ -125,7 +127,20 @@ export default function ValidateScreen() {
   // Recalculate layout when dimensions change
   useEffect(() => {
     if (containerLayout && (actualImageDimensions || (imageWidth && imageHeight))) {
+      console.log('🔄 [ValidateScreen] Recalculating displayed layout:', {
+        containerLayout,
+        actualImageDimensions,
+        imageWidth,
+        imageHeight,
+      });
       calculateDisplayedLayout(containerLayout.width, containerLayout.height);
+    } else {
+      console.log('⚠️ [ValidateScreen] Cannot calculate layout - missing data:', {
+        hasContainerLayout: !!containerLayout,
+        hasActualImageDimensions: !!actualImageDimensions,
+        hasImageWidth: !!imageWidth,
+        hasImageHeight: !!imageHeight,
+      });
     }
   }, [containerLayout, actualImageDimensions, imageWidth, imageHeight, calculateDisplayedLayout]);
 
@@ -272,15 +287,23 @@ export default function ValidateScreen() {
     return polygons;
   };
   
-  // Don't auto-run validation if coming from scanning screen (it's already running)
+  // Note: Validation should normally run on the scanning page, not here
+  // Only run validation here if we somehow got to this page without going through scanning
+  // (e.g., direct navigation or test image flow)
   useEffect(() => {
-    // Only auto-run if we have image but no results and not loading
-    // This handles the case where user navigates directly to validate screen
+    // Only auto-run if:
+    // 1. We have image data
+    // 2. We have tray selection
+    // 3. We don't have results yet
+    // 4. We haven't run validation yet
+    // 5. We're not currently loading (from scanning page)
+    // This handles edge cases like direct navigation or test image flow
     if (imageUri && imageBase64 && !validationResults && !isLoading && !error && selectedTray && selectedLevel !== null && !hasRunValidation) {
+      console.log('⚠️ [ValidateScreen] Running validation here (should normally run on scanning page)');
       setHasRunValidation(true);
       runValidation();
     }
-  }, [imageUri, imageBase64, selectedTray, selectedLevel]);
+  }, [imageUri, imageBase64, validationResults, isLoading, error, selectedTray, selectedLevel, hasRunValidation]);
 
   const handleTestImage = async () => {
     try {
@@ -298,6 +321,7 @@ export default function ValidateScreen() {
         allowsEditing: false,
         quality: 1,
         base64: true,
+        exif: false, // Don't load EXIF data to reduce memory usage
       });
 
       if (!result.canceled && result.assets[0]) {
@@ -306,10 +330,18 @@ export default function ValidateScreen() {
         // Process image similar to camera capture
         const { processCapturedImage } = await import('../../src/utils/imageUtils');
         const processed = await processCapturedImage(asset.uri, {
-          quality: 0.87,
-          maxWidth: 4032,
-          maxHeight: 3024,
+          quality: 0.85, // 85% JPEG quality (matches camera capture)
+          maxWidth: 5472, // Max resolution for test images
+          maxHeight: 3648,
         });
+
+        // Clear previous validation results and error to allow new validation
+        dispatch(setValidationResults(null));
+        dispatch(setValidationError(null));
+
+        // Clear previous validation results and error to allow new validation
+        dispatch(setValidationResults(null));
+        dispatch(setValidationError(null));
 
         // Store in Redux
         dispatch(setImage({
@@ -321,8 +353,19 @@ export default function ValidateScreen() {
 
         // Reset validation state to allow validation to run
         setHasRunValidation(false);
+
+        // Automatically trigger validation after image is loaded
+        // Small delay to ensure Redux state is updated
+        setTimeout(() => {
+          if (selectedTray && selectedLevel !== null) {
+            runValidation();
+          } else {
+            Alert.alert('Error', 'Please select a tray and level first');
+          }
+        }, 200);
       }
     } catch (error: any) {
+      console.error('🔴 [ValidateScreen] Error loading test image:', error);
       Alert.alert('Error', error.message || 'Failed to load test image');
     }
   };
@@ -361,9 +404,31 @@ export default function ValidateScreen() {
       dispatch(setValidationResults(response.validation_results));
     } catch (err: any) {
       console.error('🔴 [ValidateScreen] Validation error:', err);
+      
+      // Handle token expiration
+      if (err?.shouldRelogin || err?.status === 401 || err?.code === 'UNAUTHORIZED') {
+        Alert.alert(
+          'Session Expired',
+          'Your session has expired. Please log in again.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                // Clear validation state and go back to login
+                dispatch(clearValidation());
+                router.replace('/client-selection');
+              },
+            },
+          ]
+        );
+        return;
+      }
+      
       const errorMessage = err?.message || 'Validation failed';
       dispatch(setValidationError(errorMessage));
       Alert.alert('Validation Error', errorMessage);
+    } finally {
+      dispatch(setValidationLoading(false));
     }
   };
 
@@ -500,7 +565,7 @@ export default function ValidateScreen() {
   if (isLoading) {
     return (
       <LoadingScreen 
-        message="Running validation..." 
+        message="Validation in process..." 
         submessage="This may take a few seconds"
       />
     );
@@ -517,15 +582,25 @@ export default function ValidateScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity 
+          onPress={() => {
+            console.log('🔵 [ValidateScreen] Back button pressed');
+            router.back();
+          }}
+          style={styles.backButtonContainer}
+        >
           <Text style={styles.backButton}>← Back</Text>
         </TouchableOpacity>
         <Text style={styles.title}>Validation Results</Text>
         <TouchableOpacity 
-          onPress={handleTestImage}
+          onPress={() => {
+            console.log('🔵 [ValidateScreen] Test button pressed');
+            handleTestImage();
+          }}
           style={styles.testButton}
         >
           <Text style={styles.testButtonText}>📷 Test</Text>
@@ -553,9 +628,16 @@ export default function ValidateScreen() {
             style={styles.imageWrapper}
             onLayout={(e) => {
               // Get container dimensions
-              const { width: containerWidth, height: containerHeight } = e.nativeEvent.layout;
+              const { width: containerWidth, height: containerHeight, x, y } = e.nativeEvent.layout;
+              console.log('📐 [ValidateScreen] Container layout:', { width: containerWidth, height: containerHeight, x, y });
               if (containerWidth > 0 && containerHeight > 0) {
                 setContainerLayout({ width: containerWidth, height: containerHeight });
+                // Recalculate displayed layout immediately if we have image dimensions
+                if (actualImageDimensions || (imageWidth && imageHeight)) {
+                  const imgW = actualImageDimensions?.width || imageWidth || 5472;
+                  const imgH = actualImageDimensions?.height || imageHeight || 3648;
+                  calculateDisplayedLayout(containerWidth, containerHeight, imgW, imgH);
+                }
               }
             }}
           >
@@ -581,25 +663,37 @@ export default function ValidateScreen() {
                   if (imageWidth && imageHeight && (width !== imageWidth || height !== imageHeight)) {
                     console.warn('⚠️ [Mobile] Dimension mismatch! Stored:', { imageWidth, imageHeight }, 'Actual:', { width, height });
                   }
-                  // useEffect will recalculate layout automatically
+                  
+                  // Recalculate layout immediately if we have container dimensions
+                  if (containerLayout) {
+                    calculateDisplayedLayout(containerLayout.width, containerLayout.height, width, height);
+                  }
                 } else {
                   // Fallback: Use stored dimensions if we can't get actual
                   if (imageWidth && imageHeight) {
                     setActualImageDimensions({ width: imageWidth, height: imageHeight });
                     console.warn('⚠️ [Mobile] Could not get actual dimensions, using stored:', { imageWidth, imageHeight });
-                    // useEffect will recalculate layout automatically
+                    // Recalculate layout immediately if we have container dimensions
+                    if (containerLayout) {
+                      calculateDisplayedLayout(containerLayout.width, containerLayout.height, imageWidth, imageHeight);
+                    }
                   }
                 }
               }}
             />
             {/* Render polygons if validation results exist */}
             {/* CRITICAL: Use backend-provided image dimensions (what backend used for normalization) */}
-            {validationResults && displayedImageLayout && (() => {
+            {/* Always show guide frame if we have image dimensions, even without validation results */}
+            {(() => {
               // Priority: backend dimensions > actual loaded dimensions > stored dimensions > defaults
-              const backendWidth = validationResults.image_dimensions?.width;
-              const backendHeight = validationResults.image_dimensions?.height;
+              const backendWidth = validationResults?.image_dimensions?.width;
+              const backendHeight = validationResults?.image_dimensions?.height;
               const finalWidth = backendWidth || actualImageDimensions?.width || imageWidth || 5472;
               const finalHeight = backendHeight || actualImageDimensions?.height || imageHeight || 3648;
+              
+              // Show guide frame if we have dimensions, even without validation results
+              const shouldShowGuideFrame = finalWidth > 0 && finalHeight > 0;
+              const polygons = validationResults ? extractPolygons(validationResults) : [];
               
               // Log dimension source for debugging
               if (backendWidth && backendHeight) {
@@ -611,16 +705,82 @@ export default function ValidateScreen() {
                 console.warn('⚠️ [ValidateScreen] Backend dimensions not available, using detected:', { width: finalWidth, height: finalHeight });
               }
               
-              return (
-                <PolygonOverlay
-                  polygons={extractPolygons(validationResults)}
-                  imageWidth={finalWidth}
-                  imageHeight={finalHeight}
-                  displayedLayout={displayedImageLayout}
-                  containerStyle={styles.polygonOverlay}
-                  showGuideFrame={true} // Show guide frame (square of action) for debugging
-                />
-              );
+              // Always render if we have displayedLayout and dimensions (for guide frame)
+              // OR if we have containerLayout and image dimensions (calculate on the fly)
+              if (displayedImageLayout && shouldShowGuideFrame) {
+                console.log('✅ [ValidateScreen] Rendering PolygonOverlay with guide frame:', {
+                  displayedImageLayout,
+                  finalWidth,
+                  finalHeight,
+                  polygonCount: polygons.length,
+                });
+                return (
+                  <PolygonOverlay
+                    polygons={polygons}
+                    imageWidth={finalWidth}
+                    imageHeight={finalHeight}
+                    displayedLayout={displayedImageLayout}
+                    containerStyle={styles.polygonOverlay}
+                    showGuideFrame={true} // Always show guide frame when image is loaded
+                  />
+                );
+              } else if (containerLayout && shouldShowGuideFrame && (actualImageDimensions || (imageWidth && imageHeight))) {
+                // Fallback: Calculate layout on the fly if displayedImageLayout is not set yet
+                console.log('⚠️ [ValidateScreen] displayedImageLayout not set, calculating on the fly');
+                const imgW = actualImageDimensions?.width || imageWidth || 5472;
+                const imgH = actualImageDimensions?.height || imageHeight || 3648;
+                const imgAspect = imgW / imgH;
+                const containerAspect = containerLayout.width / containerLayout.height;
+                
+                let displayedWidth: number;
+                let displayedHeight: number;
+                let offsetX = 0;
+                let offsetY = 0;
+                
+                if (imgAspect > containerAspect) {
+                  displayedWidth = containerLayout.width;
+                  displayedHeight = containerLayout.width / imgAspect;
+                  offsetY = (containerLayout.height - displayedHeight) / 2;
+                } else {
+                  displayedHeight = containerLayout.height;
+                  displayedWidth = containerLayout.height * imgAspect;
+                  offsetX = (containerLayout.width - displayedWidth) / 2;
+                }
+                
+                const fallbackLayout = {
+                  x: offsetX,
+                  y: offsetY,
+                  width: displayedWidth,
+                  height: displayedHeight,
+                };
+                
+                console.log('✅ [ValidateScreen] Rendering PolygonOverlay with fallback layout:', {
+                  fallbackLayout,
+                  finalWidth,
+                  finalHeight,
+                  polygonCount: polygons.length,
+                });
+                
+                return (
+                  <PolygonOverlay
+                    polygons={polygons}
+                    imageWidth={finalWidth}
+                    imageHeight={finalHeight}
+                    displayedLayout={fallbackLayout}
+                    containerStyle={styles.polygonOverlay}
+                    showGuideFrame={true} // Always show guide frame when image is loaded
+                  />
+                );
+              }
+              
+              console.log('❌ [ValidateScreen] Cannot render PolygonOverlay:', {
+                hasDisplayedImageLayout: !!displayedImageLayout,
+                hasContainerLayout: !!containerLayout,
+                shouldShowGuideFrame,
+                finalWidth,
+                finalHeight,
+              });
+              return null;
             })()}
           </View>
           <Text style={styles.imageInfo}>
@@ -634,49 +794,82 @@ export default function ValidateScreen() {
         <View style={styles.resultsContainer}>
           <Text style={styles.sectionTitle}>Validation Results</Text>
 
-          {/* Detected Instruments */}
-          {validationResults.detected_instruments && validationResults.detected_instruments.length > 0 && (
-            <View style={styles.instrumentsSection}>
-              <Text style={styles.instrumentsTitle}>
-                ✅ Detected ({validationResults.detected_instruments.length})
-              </Text>
-              {validationResults.detected_instruments.map((inst, index) => {
-                const userResolution = userResolutions.find(r => r.instrument_uuid === inst.uuid);
+          {/* All Slots Display - Show all slots from raw_results (primary display) */}
+          {validationResults.raw_results && validationResults.raw_results.length > 0 && (
+            <View style={styles.slotsSection}>
+              <View style={styles.slotsHeader}>
+                <Text style={styles.slotsSubtitle}>
+                  ✅ Detected ({validationResults.raw_results.filter((r: any) => !r.setting?.empty).length})
+                </Text>
+                {validationResults.missing_instruments && validationResults.missing_instruments.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.resolveAllButton}
+                    onPress={() => dispatch(resolveAllIssues())}
+                  >
+                    <Text style={styles.resolveAllButtonText}>Resolve all</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {validationResults.raw_results.map((result: any, index: number) => {
+                const slotUuid = result.uuid || `slot-${result.slot_index}`;
+                const userResolution = userResolutions.find(r => r.instrument_uuid === slotUuid);
+                const isPresent = result.setting?.fitted === true && !result.setting?.empty;
+                const isEmpty = result.setting?.empty === true;
+                const isDefect = false; // TODO: Add defect detection from backend
+                
+                // Determine current status
+                let currentStatus: 'present' | 'missing' | 'defect' = 'missing';
+                if (userResolution) {
+                  currentStatus = userResolution.resolution as 'present' | 'missing' | 'defect';
+                } else if (isPresent) {
+                  currentStatus = 'present';
+                } else if (isEmpty) {
+                  currentStatus = 'missing';
+                }
+                
                 return (
-                  <View key={index} style={styles.instrumentItem}>
-                    <Text style={styles.instrumentName}>{inst.name || inst.uuid}</Text>
-                    {inst.confidence && (
-                      <Text style={styles.instrumentConfidence}>
-                        Confidence: {(inst.confidence * 100).toFixed(1)}%
-                      </Text>
-                    )}
-                    {userResolution && (
-                      <Text style={styles.userResolution}>
-                        Your resolution: {userResolution.resolution}
-                      </Text>
-                    )}
-                    <View style={styles.resolutionButtons}>
+                  <View key={index} style={styles.slotItem}>
+                    <Text style={styles.slotLabel}>Slot {result.slot_index}</Text>
+                    <View style={styles.slotButtons}>
                       <TouchableOpacity
-                        style={[styles.resolutionButton, userResolution?.resolution === 'present' && styles.resolutionButtonActive]}
-                        onPress={() => handleResolveInstrument(inst.uuid, 'present')}
+                        style={[
+                          styles.slotStatusButton,
+                          currentStatus === 'present' && styles.slotStatusButtonActive
+                        ]}
+                        onPress={() => handleResolveInstrument(slotUuid, 'present')}
                       >
-                        <Text style={[styles.resolutionButtonText, userResolution?.resolution === 'present' && styles.resolutionButtonActiveText]}>
+                        <Text style={[
+                          styles.slotStatusButtonText,
+                          currentStatus === 'present' && styles.slotStatusButtonActiveText
+                        ]}>
                           Present
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
-                        style={[styles.resolutionButton, userResolution?.resolution === 'missing' && styles.resolutionButtonActive]}
-                        onPress={() => handleResolveInstrument(inst.uuid, 'missing')}
+                        style={[
+                          styles.slotStatusButton,
+                          currentStatus === 'missing' && styles.slotStatusButtonActive
+                        ]}
+                        onPress={() => handleResolveInstrument(slotUuid, 'missing')}
                       >
-                        <Text style={[styles.resolutionButtonText, userResolution?.resolution === 'missing' && styles.resolutionButtonActiveText]}>
+                        <Text style={[
+                          styles.slotStatusButtonText,
+                          currentStatus === 'missing' && styles.slotStatusButtonActiveText
+                        ]}>
                           Missing
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
-                        style={[styles.resolutionButton, userResolution?.resolution === 'defect' && styles.resolutionButtonActive]}
-                        onPress={() => handleResolveInstrument(inst.uuid, 'defect')}
+                        style={[
+                          styles.slotStatusButton,
+                          currentStatus === 'defect' && styles.slotStatusButtonActive
+                        ]}
+                        onPress={() => handleResolveInstrument(slotUuid, 'defect')}
                       >
-                        <Text style={[styles.resolutionButtonText, userResolution?.resolution === 'defect' && styles.resolutionButtonActiveText]}>
+                        <Text style={[
+                          styles.slotStatusButtonText,
+                          currentStatus === 'defect' && styles.slotStatusButtonActiveText
+                        ]}>
                           Defect
                         </Text>
                       </TouchableOpacity>
@@ -684,11 +877,16 @@ export default function ValidateScreen() {
                   </View>
                 );
               })}
+              
+              {/* Show all instruments button */}
+              <TouchableOpacity style={styles.showAllButton}>
+                <Text style={styles.showAllButtonText}>Show all instruments</Text>
+              </TouchableOpacity>
             </View>
           )}
 
-          {/* Missing Instruments / Issues */}
-          {validationResults.missing_instruments && validationResults.missing_instruments.length > 0 && (
+          {/* Missing Instruments / Issues - Only show if raw_results is not available (fallback) */}
+          {(!validationResults.raw_results || validationResults.raw_results.length === 0) && validationResults.missing_instruments && validationResults.missing_instruments.length > 0 && (
             <View style={styles.instrumentsSection}>
               <View style={styles.issuesHeader}>
                 <Text style={styles.issuesTitle}>
@@ -808,11 +1006,16 @@ export default function ValidateScreen() {
           <Text style={styles.retryButtonText}>Retry Validation</Text>
         </TouchableOpacity>
       )}
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
   container: {
     flex: 1,
     backgroundColor: '#fff',
@@ -825,6 +1028,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 16,
+  },
+  backButtonContainer: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
   },
   backButton: {
     fontSize: 16,
@@ -870,6 +1077,9 @@ const styles = StyleSheet.create({
     width: '100%',
     minHeight: 300,
     aspectRatio: 3 / 2, // Match camera guide frame aspect ratio (3:2 landscape)
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#000',
   },
   image: {
     width: '100%',
@@ -1023,6 +1233,66 @@ const styles = StyleSheet.create({
   issueStatus: {
     color: '#d32f2f',
     fontWeight: 'normal',
+  },
+  slotsSection: {
+    marginBottom: 24,
+    padding: 16,
+    backgroundColor: '#f9f9f9',
+    borderRadius: 8,
+  },
+  slotsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  slotsSubtitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#4CAF50',
+  },
+  slotItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    backgroundColor: '#fff',
+    borderRadius: 8,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  slotLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+    minWidth: 80,
+  },
+  slotButtons: {
+    flexDirection: 'row',
+    flex: 1,
+    gap: 8,
+    justifyContent: 'flex-end',
+  },
+  slotStatusButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 6,
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#ddd',
+  },
+  slotStatusButtonActive: {
+    backgroundColor: '#9333EA',
+    borderColor: '#9333EA',
+  },
+  slotStatusButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#666',
+  },
+  slotStatusButtonActiveText: {
+    color: '#fff',
   },
   showAllButton: {
     marginTop: 12,

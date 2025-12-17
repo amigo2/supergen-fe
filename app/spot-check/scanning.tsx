@@ -24,20 +24,23 @@ export default function ScanningScreen() {
   const [scanningProgress, setScanningProgress] = useState({ current: 0, total: 21 });
   const [isScanning, setIsScanning] = useState(true);
 
-  // Simulate scanning progress (in real implementation, this would come from validation service)
+  // Run validation when screen loads
   useEffect(() => {
     if (!imageBase64 || !selectedTray || selectedLevel === null) {
-      // Missing required data, go back
-      router.back();
+      // Missing required data, navigate to validate page (which will show error)
+      console.warn('⚠️ [ScanningScreen] Missing required data, navigating to validate page');
+      router.replace('/spot-check/validate');
       return;
     }
 
-    // Start validation
+    // Start validation immediately
     runValidation();
 
-    // Simulate progress updates
+    // Simulate progress updates while validation is running
+    // This provides visual feedback during the validation process
     const progressInterval = setInterval(() => {
       setScanningProgress((prev) => {
+        // Stop at total - validation will complete and navigate
         if (prev.current >= prev.total) {
           clearInterval(progressInterval);
           return prev;
@@ -51,9 +54,12 @@ export default function ScanningScreen() {
 
   const runValidation = async () => {
     if (!imageBase64 || !selectedTray || selectedLevel === null) {
+      console.warn('⚠️ [ScanningScreen] Missing required data for validation');
+      router.replace('/spot-check/validate');
       return;
     }
 
+    console.log('🔄 [ScanningScreen] Starting validation...');
     dispatch(setValidationLoading(true));
 
     try {
@@ -65,20 +71,22 @@ export default function ScanningScreen() {
         hardware_type: 'mobile',
       });
 
+      console.log('✅ [ScanningScreen] Validation complete, navigating to results');
       dispatch(setValidationResults(response.validation_results));
+      dispatch(setValidationLoading(false));
       setIsScanning(false);
       
-      // Navigate to validation results when complete
-      setTimeout(() => {
-        router.replace('/spot-check/validate');
-      }, 500);
+      // Navigate to validation results immediately when complete
+      // Use replace to prevent going back to scanning page
+      router.replace('/spot-check/validate');
     } catch (error: any) {
-      console.error('Validation error:', error);
-      // On error, still navigate to validation screen to show error
+      console.error('🔴 [ScanningScreen] Validation error:', error);
+      dispatch(setValidationLoading(false));
       setIsScanning(false);
-      setTimeout(() => {
-        router.replace('/spot-check/validate');
-      }, 500);
+      
+      // On error, navigate to validation screen to show error
+      // The validate screen will handle displaying the error
+      router.replace('/spot-check/validate');
     }
   };
 

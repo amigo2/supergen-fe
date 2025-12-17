@@ -3,9 +3,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 interface LoadingScreenProps {
   message?: string;
+  submessage?: string;
 }
 
-export default function LoadingScreen({ message = 'Loading...' }: LoadingScreenProps) {
+export default function LoadingScreen({ message = 'Loading...', submessage }: LoadingScreenProps) {
   return (
     <LinearGradient
       colors={['#9333EA', '#EC4899']}
@@ -16,6 +17,9 @@ export default function LoadingScreen({ message = 'Loading...' }: LoadingScreenP
       <View style={styles.content}>
         <ActivityIndicator size="large" color="#fff" />
         <Text style={styles.message}>{message}</Text>
+        {submessage && (
+          <Text style={styles.submessage}>{submessage}</Text>
+        )}
       </View>
     </LinearGradient>
   );
@@ -36,6 +40,13 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '600',
     opacity: 0.9,
+  },
+  submessage: {
+    marginTop: 8,
+    fontSize: 14,
+    color: '#fff',
+    fontWeight: '400',
+    opacity: 0.8,
   },
 });
 
