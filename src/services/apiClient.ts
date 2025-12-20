@@ -59,12 +59,22 @@ class ApiClient {
 
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
-      console.log(`🔵 [API] Token found, adding to Authorization header`, {
-        tokenLength: token.length,
-        tokenPreview: token.substring(0, 30) + '...',
-      });
+      // REMOVED: Excessive logging - only log for non-health endpoints
+      // console.log(`🔵 [API] Token found, adding to Authorization header`, {
+      //   tokenLength: token.length,
+      //   tokenPreview: token.substring(0, 30) + '...',
+      //   endpoint,
+      //   baseURL: this.baseURL,
+      // });
     } else {
-      console.warn(`⚠️ [API] No token available for request to ${endpoint}`);
+      // Only warn for non-health endpoints (health checks don't need auth)
+      if (!endpoint.includes('/health')) {
+        console.warn(`⚠️ [API] No token available for request to ${endpoint}`, {
+          endpoint,
+          baseURL: this.baseURL,
+          hasTokenGetter: !!this.getAuthToken,
+        });
+      }
     }
 
     // Remove trailing slash from baseURL and leading slash from endpoint to avoid double slashes
@@ -72,12 +82,15 @@ class ApiClient {
     const path = endpoint.replace(/^\/+/, '/'); // Ensure single leading slash
     const url = `${base}${path}`;
     
-    // Log request details for debugging
-    console.log(`🔵 [API] ${options.method || 'GET'} ${url}`, {
-      hasToken: !!token,
-      tokenPreview: token ? token.substring(0, 20) + '...' : 'none',
-      headers: Object.keys(headers),
-    });
+    // REMOVED: Excessive logging for health checks - only log for actual API calls
+    // Health checks are called frequently by dev tools and don't need logging
+    if (!endpoint.includes('/health')) {
+      console.log(`🔵 [API] ${options.method || 'GET'} ${url}`, {
+        hasToken: !!token,
+        tokenPreview: token ? token.substring(0, 20) + '...' : 'none',
+        headers: Object.keys(headers),
+      });
+    }
     
     try {
       // Add timeout to prevent hanging requests (30 seconds)
@@ -92,11 +105,14 @@ class ApiClient {
       
       clearTimeout(timeoutId);
       
-      console.log(`🔵 [API] Response: ${response.status} ${response.statusText}`, {
-        url,
-        status: response.status,
-        ok: response.ok,
-      });
+      // REMOVED: Excessive logging for health checks - only log for actual API calls
+      if (!endpoint.includes('/health')) {
+        console.log(`🔵 [API] Response: ${response.status} ${response.statusText}`, {
+          url,
+          status: response.status,
+          ok: response.ok,
+        });
+      }
 
       if (!response.ok) {
         let errorData: any = {};

@@ -69,7 +69,8 @@ export default function ValidateScreen() {
 
   // Calculate where the image is actually displayed (with resizeMode="contain")
   // Use useCallback to ensure we always have the latest values
-  const calculateDisplayedLayout = useCallback((
+  // Memoize calculateDisplayedLayout to prevent infinite loops
+  const calculateDisplayedLayout = React.useCallback((
     containerWidth: number,
     containerHeight: number,
     imgWidth?: number,
@@ -114,35 +115,24 @@ export default function ValidateScreen() {
       height: displayedHeight,
     };
     
-    setDisplayedImageLayout(layout);
-    
-    console.log('📐 Calculated displayed image layout:', {
-      container: { width: containerWidth, height: containerHeight, aspect: containerAspect.toFixed(4) },
-      image: { width: imageW, height: imageH, aspect: imgAspect.toFixed(4) },
-      displayed: layout,
-      displayedAspect: (displayedWidth / displayedHeight).toFixed(4),
+    // Only update if layout actually changed (prevent infinite loops)
+    setDisplayedImageLayout(prev => {
+      if (prev && 
+          Math.abs(prev.x - offsetX) < 0.1 &&
+          Math.abs(prev.y - offsetY) < 0.1 &&
+          Math.abs(prev.width - displayedWidth) < 0.1 &&
+          Math.abs(prev.height - displayedHeight) < 0.1) {
+        return prev; // No change, return previous to prevent re-render
+      }
+      return layout;
     });
+    
+    // REMOVED: Excessive layout logging - was causing too much noise
   }, [actualImageDimensions, imageWidth, imageHeight]);
 
-  // Recalculate layout when dimensions change
-  useEffect(() => {
-    if (containerLayout && (actualImageDimensions || (imageWidth && imageHeight))) {
-      console.log('🔄 [ValidateScreen] Recalculating displayed layout:', {
-        containerLayout,
-        actualImageDimensions,
-        imageWidth,
-        imageHeight,
-      });
-      calculateDisplayedLayout(containerLayout.width, containerLayout.height);
-    } else {
-      console.log('⚠️ [ValidateScreen] Cannot calculate layout - missing data:', {
-        hasContainerLayout: !!containerLayout,
-        hasActualImageDimensions: !!actualImageDimensions,
-        hasImageWidth: !!imageWidth,
-        hasImageHeight: !!imageHeight,
-      });
-    }
-  }, [containerLayout, actualImageDimensions, imageWidth, imageHeight, calculateDisplayedLayout]);
+  // REMOVED: useEffect that was causing infinite loops
+  // Layout is now calculated directly in onLayout and onLoad callbacks
+  // This prevents the loop where: useEffect → calculateDisplayedLayout → setDisplayedImageLayout → re-render → useEffect → ...
 
   // Extract polygons from validation results
   // Backend returns array format: [{ slot_index, uuid, setting: {empty, fitted}, normalised_polygon }]
@@ -327,6 +317,9 @@ export default function ValidateScreen() {
       if (!result.canceled && result.assets[0]) {
         const asset = result.assets[0];
         
+        // Show loading state while processing
+        dispatch(setValidationLoading(true));
+        
         // Process image similar to camera capture
         const { processCapturedImage } = await import('../../src/utils/imageUtils');
         const processed = await processCapturedImage(asset.uri, {
@@ -339,11 +332,7 @@ export default function ValidateScreen() {
         dispatch(setValidationResults(null));
         dispatch(setValidationError(null));
 
-        // Clear previous validation results and error to allow new validation
-        dispatch(setValidationResults(null));
-        dispatch(setValidationError(null));
-
-        // Store in Redux
+        // Store in Redux - this will update imageUri and imageBase64
         dispatch(setImage({
           uri: processed.uri,
           base64: processed.base64,
@@ -355,17 +344,20 @@ export default function ValidateScreen() {
         setHasRunValidation(false);
 
         // Automatically trigger validation after image is loaded
-        // Small delay to ensure Redux state is updated
+        // Small delay to ensure Redux state is updated and image is displayed
         setTimeout(() => {
           if (selectedTray && selectedLevel !== null) {
+            // runValidation will handle the loading state
             runValidation();
           } else {
+            dispatch(setValidationLoading(false));
             Alert.alert('Error', 'Please select a tray and level first');
           }
-        }, 200);
+        }, 300);
       }
     } catch (error: any) {
       console.error('🔴 [ValidateScreen] Error loading test image:', error);
+      dispatch(setValidationLoading(false));
       Alert.alert('Error', error.message || 'Failed to load test image');
     }
   };
@@ -631,12 +623,22 @@ export default function ValidateScreen() {
               const { width: containerWidth, height: containerHeight, x, y } = e.nativeEvent.layout;
               console.log('📐 [ValidateScreen] Container layout:', { width: containerWidth, height: containerHeight, x, y });
               if (containerWidth > 0 && containerHeight > 0) {
-                setContainerLayout({ width: containerWidth, height: containerHeight });
-                // Recalculate displayed layout immediately if we have image dimensions
+                // Only update if dimensions actually changed (prevent infinite loops)
+                setContainerLayout(prev => {
+                  if (prev && Math.abs(prev.width - containerWidth) < 1 && Math.abs(prev.height - containerHeight) < 1) {
+                    return prev; // No significant change
+                  }
+                  return { width: containerWidth, height: containerHeight };
+                });
+                
+                // Recalculate displayed layout if we have image dimensions
+                // Use requestAnimationFrame to batch updates and prevent loops
                 if (actualImageDimensions || (imageWidth && imageHeight)) {
                   const imgW = actualImageDimensions?.width || imageWidth || 5472;
                   const imgH = actualImageDimensions?.height || imageHeight || 3648;
-                  calculateDisplayedLayout(containerWidth, containerHeight, imgW, imgH);
+                  requestAnimationFrame(() => {
+                    calculateDisplayedLayout(containerWidth, containerHeight, imgW, imgH);
+                  });
                 }
               }
             }}
@@ -646,38 +648,84 @@ export default function ValidateScreen() {
               style={styles.image} 
               resizeMode="contain"
               onLoad={(e) => {
-                // Get actual image dimensions from the loaded image (mobile/iOS only)
-                // This is what the backend sees when it decodes the base64
-                const source = e.nativeEvent.source || {};
-                const width = source.width;
-                const height = source.height;
-                
-                if (width && height) {
-                  // Use actual loaded image dimensions (what backend sees)
-                  // This ensures polygons align correctly
-                  setActualImageDimensions({ width, height });
-                  console.log('✅ [Mobile] Image loaded with actual dimensions:', { width, height });
-                  console.log('📊 [Mobile] Stored dimensions:', { storedWidth: imageWidth, storedHeight: imageHeight });
-                  
-                  // Warn if dimensions don't match stored dimensions
-                  if (imageWidth && imageHeight && (width !== imageWidth || height !== imageHeight)) {
-                    console.warn('⚠️ [Mobile] Dimension mismatch! Stored:', { imageWidth, imageHeight }, 'Actual:', { width, height });
-                  }
-                  
-                  // Recalculate layout immediately if we have container dimensions
-                  if (containerLayout) {
-                    calculateDisplayedLayout(containerLayout.width, containerLayout.height, width, height);
-                  }
-                } else {
-                  // Fallback: Use stored dimensions if we can't get actual
-                  if (imageWidth && imageHeight) {
-                    setActualImageDimensions({ width: imageWidth, height: imageHeight });
-                    console.warn('⚠️ [Mobile] Could not get actual dimensions, using stored:', { imageWidth, imageHeight });
-                    // Recalculate layout immediately if we have container dimensions
-                    if (containerLayout) {
-                      calculateDisplayedLayout(containerLayout.width, containerLayout.height, imageWidth, imageHeight);
+                // CRITICAL: Always use Image.getSize() to get actual image dimensions
+                // Don't rely on onLoad event dimensions which may be scaled/displayed size
+                if (imageUri) {
+                  Image.getSize(
+                    imageUri,
+                    (actualWidth, actualHeight) => {
+                      // Only update if dimensions actually changed (prevent infinite loops)
+                      setActualImageDimensions(prev => {
+                        if (prev && prev.width === actualWidth && prev.height === actualHeight) {
+                          return prev; // No change
+                        }
+                        return { width: actualWidth, height: actualHeight };
+                      });
+                      
+                      // REMOVED: All dimension logging - not related to inference
+                      
+                      // Recalculate layout if we have container dimensions
+                      // Use requestAnimationFrame to batch updates and prevent loops
+                      if (containerLayout) {
+                        requestAnimationFrame(() => {
+                          calculateDisplayedLayout(containerLayout.width, containerLayout.height, actualWidth, actualHeight);
+                        });
+                      }
+                    },
+                    (error) => {
+                      console.warn('⚠️ [Mobile] Failed to get image size, using fallback:', error);
+                      // Fallback: Try to get from event
+                      const source = e.nativeEvent.source || {};
+                      let width = source.width;
+                      let height = source.height;
+                      
+                      // Web fallback: use naturalWidth/naturalHeight
+                      if ((!width || !height) && Platform.OS === 'web') {
+                        if (imageRef.current) {
+                          const img = imageRef.current as any;
+                          if (img?.naturalWidth && img?.naturalHeight) {
+                            width = img.naturalWidth;
+                            height = img.naturalHeight;
+                          }
+                        }
+                        if ((!width || !height) && e.target) {
+                          const target = e.target as HTMLImageElement;
+                          if (target?.naturalWidth && target?.naturalHeight) {
+                            width = target.naturalWidth;
+                            height = target.naturalHeight;
+                          }
+                        }
+                      }
+                      
+                      if (width && height) {
+                        // Only update if dimensions actually changed (prevent infinite loops)
+                        setActualImageDimensions(prev => {
+                          if (prev && prev.width === width && prev.height === height) {
+                            return prev; // No change
+                          }
+                          return { width, height };
+                        });
+                        if (containerLayout) {
+                          requestAnimationFrame(() => {
+                            calculateDisplayedLayout(containerLayout.width, containerLayout.height, width, height);
+                          });
+                        }
+                      } else if (imageWidth && imageHeight) {
+                        // Last resort: use stored dimensions
+                        setActualImageDimensions(prev => {
+                          if (prev && prev.width === imageWidth && prev.height === imageHeight) {
+                            return prev; // No change
+                          }
+                          return { width: imageWidth, height: imageHeight };
+                        });
+                        if (containerLayout) {
+                          requestAnimationFrame(() => {
+                            calculateDisplayedLayout(containerLayout.width, containerLayout.height, imageWidth, imageHeight);
+                          });
+                        }
+                      }
                     }
-                  }
+                  );
                 }
               }}
             />
@@ -695,15 +743,10 @@ export default function ValidateScreen() {
               const shouldShowGuideFrame = finalWidth > 0 && finalHeight > 0;
               const polygons = validationResults ? extractPolygons(validationResults) : [];
               
-              // Log dimension source for debugging
-              if (backendWidth && backendHeight) {
-                console.log('✅ [ValidateScreen] Using BACKEND image dimensions for polygons:', { width: backendWidth, height: backendHeight });
-                if (actualImageDimensions && (actualImageDimensions.width !== backendWidth || actualImageDimensions.height !== backendHeight)) {
-                  console.warn('⚠️ [ValidateScreen] Dimension mismatch! Backend:', { width: backendWidth, height: backendHeight }, 'Frontend detected:', actualImageDimensions);
-                }
-              } else {
-                console.warn('⚠️ [ValidateScreen] Backend dimensions not available, using detected:', { width: finalWidth, height: finalHeight });
-              }
+              // REMOVED: All dimension mismatch warnings - not related to inference accuracy
+              // Backend dimensions are authoritative and correct (what was actually processed)
+              // Frontend detected dimensions may differ due to display scaling - this is expected and harmless
+              // We use backend dimensions for polygon rendering, which is correct
               
               // Always render if we have displayedLayout and dimensions (for guide frame)
               // OR if we have containerLayout and image dimensions (calculate on the fly)
@@ -799,7 +842,7 @@ export default function ValidateScreen() {
             <View style={styles.slotsSection}>
               <View style={styles.slotsHeader}>
                 <Text style={styles.slotsSubtitle}>
-                  ✅ Detected ({validationResults.raw_results.filter((r: any) => !r.setting?.empty).length})
+                  ✅ Detected ({validationResults.raw_results.filter((r: any) => r.setting?.fitted === true && !r.setting?.empty).length})
                 </Text>
                 {validationResults.missing_instruments && validationResults.missing_instruments.length > 0 && (
                   <TouchableOpacity
@@ -1069,22 +1112,27 @@ const styles = StyleSheet.create({
   imageContainer: {
     marginBottom: 16,
     borderRadius: 8,
-    overflow: 'hidden',
-    backgroundColor: '#f5f5f5',
+    overflow: 'visible', // Changed to 'visible' so polygons can extend if needed (matches TestValidationCard)
+    backgroundColor: '#f0f0f0', // Matches TestValidationCard
+    borderWidth: 2,
+    borderColor: '#e0e0e0', // Matches TestValidationCard
   },
   imageWrapper: {
     position: 'relative',
     width: '100%',
-    minHeight: 300,
-    aspectRatio: 3 / 2, // Match camera guide frame aspect ratio (3:2 landscape)
+    aspectRatio: 1.5, // Fixed aspect ratio matching TestValidationCard (5472/3648 ≈ 1.5)
+    marginBottom: 8,
+    borderRadius: 6,
+    overflow: 'visible',
+    backgroundColor: '#f0f0f0',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#000',
   },
   image: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#000',
+    resizeMode: 'contain', // Matches TestValidationCard
+    borderRadius: 6,
   },
   polygonOverlay: {
     width: '100%',

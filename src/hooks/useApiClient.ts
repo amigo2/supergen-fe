@@ -11,18 +11,34 @@ export function useApiClient() {
   const { tokens, overrideMode } = useAppSelector((state) => state.auth);
 
   useEffect(() => {
-    console.log('🔵 [useApiClient] Setting auth token getter', {
-      hasTokens: !!tokens,
-      hasAccessToken: !!tokens?.accessToken,
-      overrideMode,
-    });
+    // REMOVED: Excessive logging - only log when tokens actually change
+    // console.log('🔵 [useApiClient] Setting auth token getter', {
+    //   hasTokens: !!tokens,
+    //   hasAccessToken: !!tokens?.accessToken,
+    //   overrideMode,
+    // });
     
     const tokenGetter = () => {
-      const token = tokens?.accessToken || null;
-      console.log('🔵 [useApiClient] Token getter called', {
-        hasToken: !!token,
-        tokenLength: token?.length || 0,
-      });
+      // First try Redux store
+      let token = tokens?.accessToken || null;
+      
+      // Fallback: Check localStorage if Redux doesn't have token
+      // This handles cases where tokens are in localStorage but not yet loaded into Redux
+      if (!token && typeof window !== 'undefined' && window.localStorage) {
+        try {
+          token = window.localStorage.getItem('auth_access_token');
+        } catch (e) {
+          // localStorage access failed, ignore
+        }
+      }
+      
+      // REMOVED: Excessive logging - token getter is called on every API request
+      // console.log('🔵 [useApiClient] Token getter called', {
+      //   hasToken: !!token,
+      //   tokenLength: token?.length || 0,
+      //   source: tokens?.accessToken ? 'redux' : (token ? 'localStorage' : 'none'),
+      // });
+      
       // Always try to use tokens if available, even in override mode
       // Some endpoints (like /api/v2/trays) require authentication
       // Override mode bypasses login UI but still needs tokens for protected endpoints

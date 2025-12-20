@@ -12,6 +12,8 @@ import {
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as FileSystem from 'expo-file-system/legacy';
 import Svg, { Polygon, Path, Text as SvgText, TSpan, Rect, G } from 'react-native-svg';
 import { validationService } from '../services/validationService';
 import { authService } from '../services/authService';
@@ -21,6 +23,17 @@ import PolygonOverlay from './PolygonOverlay';
 interface TestValidationCardProps {
   selectedClient?: string;
 }
+
+// Test resolution presets for resolution testing
+const TEST_RESOLUTIONS = [
+  { label: 'Original (Full Quality)', value: 'original', width: 0, height: 0 },
+  { label: '5472×3648 (20MP - Kiosk Standard)', value: '5472x3648', width: 5472, height: 3648 },
+  { label: '4032×3024 (12MP - Optimal)', value: '4032x3024', width: 4032, height: 3024 },
+  { label: '3024×2268 (7MP - Minimum Recommended)', value: '3024x2268', width: 3024, height: 2268 },
+  { label: '2400×1800 (4.3MP - Test Lower)', value: '2400x1800', width: 2400, height: 1800 },
+  { label: '2000×1500 (3MP - Test Lower)', value: '2000x1500', width: 2000, height: 1500 },
+  { label: '1600×1200 (1.9MP - Test Lower)', value: '1600x1200', width: 1600, height: 1200 },
+];
 
 export default function TestValidationCard({ selectedClient }: TestValidationCardProps) {
   const [trayType, setTrayType] = useState('6541-8-005;6541-8-105');
@@ -35,10 +48,14 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [containerDimensions, setContainerDimensions] = useState<{ width: number; height: number } | null>(null);
   const [displayedImageLayout, setDisplayedImageLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [hoveredPolygonIndex, setHoveredPolygonIndex] = useState<number | null>(null);
+  const [testResolution, setTestResolution] = useState<string>('original'); // Resolution testing
+  const [actualTestResolution, setActualTestResolution] = useState<{ width: number; height: number } | null>(null); // Actual resolution used
   const imageRef = React.useRef<any>(null);
+  const isValidationRunningRef = React.useRef<boolean>(false); // Guard against multiple simultaneous validations
 
   // Calculate where the image is actually displayed (with resizeMode="contain")
-  const calculateDisplayedLayout = (
+  // Use useCallback to prevent infinite loops from function recreation
+  const calculateDisplayedLayout = React.useCallback((
     containerWidth: number,
     containerHeight: number,
     imgWidth: number,
@@ -47,15 +64,15 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     if (!imgWidth || !imgHeight || !containerWidth || !containerHeight || containerWidth <= 0 || containerHeight <= 0) {
       return;
     }
-    
+
     const imgAspect = imgWidth / imgHeight;
     const containerAspect = containerWidth / containerHeight;
-    
+
     let displayedWidth: number;
     let displayedHeight: number;
     let offsetX = 0;
     let offsetY = 0;
-    
+
     // Calculate how resizeMode="contain" positions the image
     if (imgAspect > containerAspect) {
       // Image is wider - fit to container width, center vertically
@@ -68,55 +85,41 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       displayedWidth = containerHeight * imgAspect;
       offsetX = (containerWidth - displayedWidth) / 2;
     }
-    
-    setDisplayedImageLayout({
-      x: offsetX,
-      y: offsetY,
-      width: displayedWidth,
-      height: displayedHeight,
+
+    // Only update if layout actually changed (prevent infinite loops)
+    setDisplayedImageLayout(prev => {
+      if (prev &&
+        Math.abs(prev.x - offsetX) < 0.1 &&
+        Math.abs(prev.y - offsetY) < 0.1 &&
+        Math.abs(prev.width - displayedWidth) < 0.1 &&
+        Math.abs(prev.height - displayedHeight) < 0.1) {
+        return prev; // No change, return previous to prevent re-render
+      }
+      return {
+        x: offsetX,
+        y: offsetY,
+        width: displayedWidth,
+        height: displayedHeight,
+      };
     });
-    
-    // REMOVED: Excessive layout logging - was causing too much noise
-    // console.log('📐 [TestValidationCard] Calculated displayed layout:', {
-    //   container: { width: containerWidth, height: containerHeight },
-    //   image: { width: imgWidth, height: imgHeight, aspect: imgAspect.toFixed(4) },
-    //   displayed: { x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight },
-    // });
-  };
+  }, []); // Empty deps - function doesn't depend on any props/state
 
   const pickImage = async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: false, // Disable editing to avoid loading full-res image into memory
-        quality: 1, // Get original quality, we'll compress later
-        exif: false, // Don't load EXIF data to reduce memory usage
-        base64: false, // We'll convert to base64 manually
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 1,
       });
 
       if (!result.canceled && result.assets[0]) {
-        const uri = result.assets[0].uri;
-        setImageUri(uri);
-        setSelectedImage(uri);
+        const asset = result.assets[0];
+        setImageUri(asset.uri);
+        setSelectedImage(asset.uri);
+        setImageDimensions({ width: asset.width, height: asset.height });
         setValidationResults(null);
         setValidationError(null);
-        
-        // Try to get image dimensions immediately using Image.getSize
-        Image.getSize(
-          uri,
-          (width, height) => {
-            setImageDimensions({ width, height });
-            console.log('✅ Image dimensions from getSize:', { width, height });
-            
-            // Recalculate displayed layout if we have container dimensions
-            if (containerDimensions) {
-              calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
-            }
-          },
-          (error) => {
-            console.warn('⚠️ Failed to get image size:', error);
-          }
-        );
+        setActualTestResolution(null);
       }
     } catch (error) {
       console.error('Error picking image:', error);
@@ -124,134 +127,123 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     }
   };
 
-  const imageToBase64 = async (uri: string): Promise<string> => {
+  const takePhoto = async () => {
+    try {
+      // Request permissions
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission denied', 'We need camera permissions to take photos.');
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 1,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        setImageUri(asset.uri);
+        setSelectedImage(asset.uri);
+        setImageDimensions({ width: asset.width, height: asset.height });
+        setValidationResults(null);
+        setValidationError(null);
+        setActualTestResolution(null);
+      }
+    } catch (error) {
+      console.error('Error taking photo:', error);
+      Alert.alert('Error', 'Failed to take photo');
+    }
+  };
+
+  const imageToBase64 = async (uri: string, targetResolution?: { width: number; height: number }): Promise<{ base64: string; actualResolution: { width: number; height: number } }> => {
     try {
       // CRITICAL: Compress and resize image before sending to avoid 413 errors
       // Lambda Function URLs have a 6MB limit, so we need to compress
       console.log('🔄 [TestValidationCard] Compressing image before conversion...');
-      console.log('🔵 [TestValidationCard] Platform.OS:', Platform.OS);
-      console.log('🔵 [TestValidationCard] typeof document:', typeof document);
-      
-      // ALWAYS use web path if document exists (more reliable than Platform.OS)
-      if (Platform.OS === 'web' || typeof document !== 'undefined') {
+
+      const isWeb = Platform.OS === 'web' || typeof document !== 'undefined';
+
+      if (isWeb) {
         console.log('✅ [TestValidationCard] Using WEB compression path (canvas)');
         // For web, use canvas to compress
-        try {
-          const response = await fetch(uri);
-          const blob = await response.blob();
-          
-          // Use HTMLImageElement, not React Native Image
-          const img = document.createElement('img');
-          
-          return new Promise((resolve, reject) => {
-            img.onload = () => {
-              try {
-                const canvas = document.createElement('canvas');
-                // Resize to max 3024x2268 (7MP) to keep under 6MB limit
+        const response = await fetch(uri);
+        const blob = await response.blob();
+        const img = document.createElement('img');
+
+        return new Promise(async (resolve, reject) => {
+          const isLocal = APP_CONFIG.isLocalInference();
+
+          img.onload = () => {
+            try {
+              const originalWidth = img.naturalWidth || img.width;
+              const originalHeight = img.naturalHeight || img.height;
+              let targetWidth = originalWidth;
+              let targetHeight = originalHeight;
+
+              if (isLocal && targetResolution && targetResolution.width > 0) {
+                const aspectRatio = originalWidth / originalHeight;
+                targetWidth = targetResolution.width;
+                targetHeight = Math.round(targetWidth / aspectRatio);
+                console.log(`✅ [TestValidationCard] Resizing (Web): ${originalWidth}x${originalHeight} → ${targetWidth}x${targetHeight}`);
+              } else if (!isLocal) {
+                // CLOUD: Max 3024px
                 const maxWidth = 3024;
-                const maxHeight = 2268;
-                let width = img.naturalWidth || img.width;
-                let height = img.naturalHeight || img.height;
-                
-                if (width > maxWidth || height > maxHeight) {
-                  const ratio = Math.min(maxWidth / width, maxHeight / height);
-                  width = Math.round(width * ratio);
-                  height = Math.round(height * ratio);
+                if (originalWidth > maxWidth) {
+                  const ratio = maxWidth / originalWidth;
+                  targetWidth = maxWidth;
+                  targetHeight = Math.round(originalHeight * ratio);
                 }
-                
-                canvas.width = width;
-                canvas.height = height;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) {
-                  reject(new Error('Could not get canvas context'));
-                  return;
-                }
-                
-                ctx.drawImage(img, 0, 0, width, height);
-                
-                // Compress to JPEG with 85% quality
-                canvas.toBlob(
-                  (compressedBlob) => {
-                    if (!compressedBlob) {
-                      reject(new Error('Failed to compress image'));
-                      return;
-                    }
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                      try {
-                        const base64String = reader.result as string;
-                        const base64 = base64String.includes(',') 
-                          ? base64String.split(',')[1] 
-                          : base64String;
-                        const sizeMB = (base64.length * 3) / 4 / (1024 * 1024);
-                        console.log(`✅ [TestValidationCard] Image compressed: ${sizeMB.toFixed(2)}MB (${width}x${height})`);
-                        resolve(base64);
-                      } catch (e) {
-                        reject(e);
-                      }
-                    };
-                    reader.onerror = (err) => {
-                      console.error('🔴 [TestValidationCard] FileReader error:', err);
-                      reject(err);
-                    };
-                    reader.readAsDataURL(compressedBlob);
-                  },
-                  'image/jpeg',
-                  0.85 // 85% quality
-                );
-              } catch (e) {
-                console.error('🔴 [TestValidationCard] Canvas processing error:', e);
-                reject(e);
               }
-            };
-            img.onerror = (error) => {
-              console.error('🔴 [TestValidationCard] Image load error:', error);
-              reject(new Error('Failed to load image'));
-            };
-            img.src = URL.createObjectURL(blob);
-          });
-        } catch (error) {
-          console.error('🔴 [TestValidationCard] Fetch/blob error:', error);
-          throw error;
-        }
+
+              const canvas = document.createElement('canvas');
+              canvas.width = targetWidth;
+              canvas.height = targetHeight;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) { reject(new Error('Canvas context failed')); return; }
+              ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+              canvas.toBlob((blob) => {
+                if (!blob) { reject(new Error('Blob failed')); return; }
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                  const b64 = (reader.result as string).split(',')[1];
+                  resolve({ base64: b64, actualResolution: { width: targetWidth, height: targetHeight } });
+                };
+                reader.readAsDataURL(blob);
+              }, isLocal ? 'image/png' : 'image/jpeg', isLocal ? 1.0 : 0.85);
+            } catch (e) { reject(e); }
+          };
+          img.onerror = () => reject(new Error('Image load error'));
+          img.src = URL.createObjectURL(blob);
+        });
       } else {
-        // For React Native ONLY - never execute on web
-        console.log('✅ [TestValidationCard] Using NATIVE compression path (expo-image-manipulator)');
-        
-        // This should NEVER execute on web - if it does, something is wrong
-        if (typeof document !== 'undefined') {
-          throw new Error('Native code path executed on web - this should never happen!');
-        }
-        
+        // NATIVE
         try {
-          // Use dynamic import to avoid bundling issues on web
-          const ImageManipulator = await import('expo-image-manipulator');
-          const manipulated = await ImageManipulator.default.manipulateAsync(
-            uri,
-            [
-              { resize: { width: 3024 } }, // Resize to max 3024px width (maintains aspect ratio)
-            ],
-            {
-              compress: 0.85, // 85% quality
-              format: ImageManipulator.default.SaveFormat.JPEG,
+          const isLocal = APP_CONFIG.isLocalInference();
+          let manipulated;
+          let actualWidth, actualHeight;
+
+          if (isLocal) {
+            if (targetResolution && targetResolution.width > 0) {
+              manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: targetResolution.width } }], { format: ImageManipulator.SaveFormat.PNG });
+            } else {
+              const info = await ImageManipulator.manipulateAsync(uri, [], { format: ImageManipulator.SaveFormat.PNG });
+              manipulated = { uri, width: info.width, height: info.height };
             }
-          );
-          
-          const FileSystem = require('expo-file-system/legacy');
-          const base64 = await FileSystem.readAsStringAsync(manipulated.uri, {
-            encoding: 'base64' as any,
-          });
-          const sizeMB = (base64.length * 3) / 4 / (1024 * 1024);
-          console.log(`✅ [TestValidationCard] Image compressed: ${sizeMB.toFixed(2)}MB`);
-          return base64;
+          } else {
+            manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 3024 } }], { format: ImageManipulator.SaveFormat.JPEG, compress: 0.85 });
+          }
+
+          actualWidth = manipulated.width;
+          actualHeight = manipulated.height;
+          const base64 = await FileSystem.readAsStringAsync(manipulated.uri, { encoding: 'base64' });
+          return { base64, actualResolution: { width: actualWidth, height: actualHeight } };
         } catch (error) {
-          // Fallback: if expo-image-manipulator fails, try direct conversion
-          console.warn('⚠️ [TestValidationCard] ImageManipulator failed, using direct conversion:', error);
-          const FileSystem = require('expo-file-system/legacy');
-          const base64 = await FileSystem.readAsStringAsync(uri, {
-            encoding: 'base64' as any,
-          });
-          return base64;
+          console.warn('⚠️ [TestValidationCard] Native ImageManipulator failed:', error);
+          const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+          return { base64, actualResolution: { width: 0, height: 0 } }; // Dims will be handled by Image.getSize
         }
       }
     } catch (error) {
@@ -260,19 +252,13 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     }
   };
 
-  const testWithImage = async () => {
-    if (!selectedImage) {
-      Alert.alert('Error', 'Please select an image first');
-      return;
-    }
-    
-    // REMOVED: Excessive logging
-    
-    Alert.alert('Info', 'Image selected and ready for validation');
-  };
 
   const runValidation = async () => {
-    console.log('🔵 [TestValidationCard] Validate button clicked');
+    // Guard against multiple simultaneous calls
+    if (isValidationRunningRef.current || isProcessing) {
+      console.warn('⚠️ [TestValidationCard] Validation already running, ignoring duplicate call');
+      return;
+    }
 
     if (!selectedImage || !trayType) {
       console.warn('⚠️ [TestValidationCard] Missing required fields:', {
@@ -283,6 +269,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       return;
     }
 
+    // Set guard immediately to prevent duplicate calls
+    isValidationRunningRef.current = true;
     console.log('✅ [TestValidationCard] Starting validation...');
     setIsProcessing(true);
     setValidationError(null);
@@ -296,10 +284,23 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         throw new Error('Not authenticated. Please log in.');
       }
 
-      // Convert image to base64
-      console.log('🔄 [TestValidationCard] Converting image to base64...');
-      const base64Image = await imageToBase64(selectedImage);
-      console.log('✅ [TestValidationCard] Image converted, size:', (base64Image.length * 3) / 4 / 1024 / 1024, 'MB');
+      // Get target resolution for testing
+      const selectedResolution = TEST_RESOLUTIONS.find(r => r.value === testResolution);
+      const targetResolution = selectedResolution && selectedResolution.value !== 'original'
+        ? { width: selectedResolution.width, height: selectedResolution.height }
+        : undefined;
+
+      // Convert image to base64 with optional resolution testing
+      console.log('🔄 [TestValidationCard] Converting image to base64...', {
+        testResolution: testResolution,
+        targetResolution: targetResolution,
+      });
+      const { base64: base64Image, actualResolution } = await imageToBase64(selectedImage, targetResolution);
+      setActualTestResolution(actualResolution);
+      console.log('✅ [TestValidationCard] Image converted:', {
+        size: (base64Image.length * 3) / 4 / 1024 / 1024,
+        resolution: `${actualResolution.width}x${actualResolution.height}`,
+      });
 
       // Call validation service
       console.log('🔄 [TestValidationCard] Calling validation service...');
@@ -319,7 +320,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       setProgress('10:10');
     } catch (error: any) {
       console.error('🔴 [TestValidationCard] Validation error:', error);
-      
+
       // Handle token expiration
       if (error?.shouldRelogin || error?.status === 401 || error?.code === 'UNAUTHORIZED') {
         Alert.alert(
@@ -339,7 +340,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         setValidationError('Session expired. Please log in again.');
         return;
       }
-      
+
       // Create a more detailed error message
       let errorMessage = 'Validation failed';
       if (error?.status === 405) {
@@ -351,11 +352,12 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       } else if (error?.code) {
         errorMessage = `Error: ${error.code}`;
       }
-      
+
       setValidationError(errorMessage);
       Alert.alert('Validation Error', errorMessage);
     } finally {
       setIsProcessing(false);
+      isValidationRunningRef.current = false; // Clear guard
     }
   };
 
@@ -411,47 +413,52 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         {/* Image Upload */}
         <View style={styles.formGroup}>
           <Text style={styles.label}>Test Image:</Text>
-          <TouchableOpacity
-            style={styles.imagePickerButton}
-            onPress={pickImage}
-          >
-            <Text style={styles.imagePickerButtonText}>
-              📷 {selectedImage ? 'Change Image' : 'Select Image'}
-            </Text>
-          </TouchableOpacity>
-          
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <TouchableOpacity
+              style={[styles.imagePickerButton, { flex: 1 }]}
+              onPress={pickImage}
+            >
+              <Text style={styles.imagePickerButtonText}>
+                📁 Gallery
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.imagePickerButton, { flex: 1, backgroundColor: '#0D9488' }]}
+              onPress={takePhoto}
+            >
+              <Text style={styles.imagePickerButtonText}>
+                📸 Camera
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {imageUri && (
             <View style={styles.imagePreview}>
-              <View 
+              <View
                 style={styles.imageContainer}
                 onLayout={(e) => {
                   // Get container dimensions
                   const { width, height } = e.nativeEvent.layout;
                   if (width && height) {
                     setContainerDimensions({ width, height });
-                    console.log('✅ Container dimensions:', { width, height });
-                    
-                    // Calculate displayed image layout if we have image dimensions
                     if (imageDimensions) {
                       calculateDisplayedLayout(width, height, imageDimensions.width, imageDimensions.height);
                     }
                   }
                 }}
-                onMouseEnter={() => {}} // Keep for web hover
-                onMouseLeave={() => setHoveredPolygonIndex(null)}
               >
-                <Image 
+                <Image
                   ref={imageRef}
-                  source={{ uri: imageUri }} 
+                  source={{ uri: imageUri }}
                   style={styles.previewImage}
                   onLoad={(e) => {
                     // Get image dimensions from the event
                     // React Native: dimensions are in nativeEvent.source
                     // Web: dimensions might be in nativeEvent.source or we need to get from Image element
-                    const source = e.nativeEvent.source || {};
-                    let width = source.width || e.nativeEvent.width;
-                    let height = source.height || e.nativeEvent.height;
-                    
+                    const source = (e.nativeEvent as any).source || {};
+                    let width = source.width || (e.nativeEvent as any).width;
+                    let height = source.height || (e.nativeEvent as any).height;
+
                     // Fallback: Try to get dimensions from the Image element itself (web)
                     if ((!width || !height) && Platform.OS === 'web') {
                       // For web, try to get from the ref or event target
@@ -466,26 +473,33 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                         }
                       }
                       // Also try event target
-                      if ((!width || !height) && e.target) {
-                        const target = e.target as HTMLImageElement;
+                      if ((!width || !height) && (e as any).target) {
+                        const target = (e as any).target as any;
                         if (target?.naturalWidth && target?.naturalHeight) {
                           width = target.naturalWidth;
                           height = target.naturalHeight;
                         }
                       }
                     }
-                    
+
                     if (width && height) {
-                      setImageDimensions({ width, height });
-                      // REMOVED: Excessive logging - only log if there's an issue
-                      
+                      // Only update if dimensions actually changed (prevent infinite loops)
+                      setImageDimensions(prev => {
+                        if (prev && prev.width === width && prev.height === height) {
+                          return prev; // No change
+                        }
+                        return { width, height };
+                      });
+
                       // Recalculate displayed layout if we have container dimensions
+                      // Use requestAnimationFrame to batch updates and prevent loops
                       if (containerDimensions) {
-                        calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
+                        requestAnimationFrame(() => {
+                          calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
+                        });
                       }
-                    } else {
-                      console.warn('⚠️ Image loaded but dimensions not available, will use container dimensions');
                     }
+                    // REMOVED: Dimension warning - not related to inference
                   }}
                   onError={(error) => {
                     console.error('Image load error:', error);
@@ -497,121 +511,27 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                   // Priority: backend dimensions > detected dimensions
                   const backendDims = validationResults?.image_dimensions;
                   const finalDims = backendDims || imageDimensions;
-                  
-                  // REMOVED: Dimension mismatch warning (was firing on every render)
-                  // Backend dimensions are correct (from actual image processing)
-                  // Frontend detected dimensions are from displayed image (may differ due to scaling)
-                  
-                  // TEMPORARILY DISABLED - PolygonOverlay was blocking button clicks and causing excessive re-renders
-                  return null;
-                  // return finalDims && displayedImageLayout ? (
-                  //   <PolygonOverlay
-                  //     polygons={[]} // No polygons yet, just show guide frame
-                  //     imageWidth={finalDims.width}
-                  //     imageHeight={finalDims.height}
-                  //     displayedLayout={displayedImageLayout}
-                  //     containerStyle={styles.polygonOverlay}
-                  //     showGuideFrame={true} // Always show guide frame
-                  //   />
-                  // ) : null;
+
+                  if (!finalDims || !displayedImageLayout) return null;
+
+                  // Map results to PolygonData format for component
+                  const polygons = (validationResults?.raw_results || []).map((r: any) => ({
+                    points: r.normalised_polygon || [],
+                    status: (r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing'),
+                    uuid: r.uuid || `slot-${r.slot_index}`,
+                  }));
+
+                  return (
+                    <PolygonOverlay
+                      polygons={polygons}
+                      imageWidth={finalDims.width}
+                      imageHeight={finalDims.height}
+                      displayedLayout={displayedImageLayout}
+                      containerStyle={styles.polygonOverlay}
+                      showGuideFrame={true}
+                    />
+                  );
                 })()}
-                {/* Polygon Overlays using SVG - TEMPORARILY DISABLED FOR DEBUGGING */}
-                {false && validationResults?.raw_results && validationResults.raw_results.length > 0 && imageDimensions && (
-                  <Svg 
-                    style={styles.polygonOverlay} 
-                    pointerEvents={Platform.OS === 'web' ? 'auto' : 'none'}
-                    width="100%" 
-                    height="100%"
-                    viewBox="0 0 1 1"
-                    preserveAspectRatio="none"
-                  >
-                    {validationResults.raw_results.map((result: any, index: number) => {
-                      // For debugging: show placeholder polygons even if empty
-                      const hasPolygon = result.normalised_polygon && result.normalised_polygon.length > 0;
-                      const isHovered = hoveredPolygonIndex === index;
-                      
-                      // If no polygon, create a small test polygon in the center for debugging
-                      let polygonPoints: string;
-                      if (!hasPolygon) {
-                        // Create a small test rectangle in the center (10% of image size)
-                        const centerX = 0.5;
-                        const centerY = 0.5;
-                        const size = 0.1; // 10% of image
-                        polygonPoints = [
-                          [centerX - size, centerY - size],
-                          [centerX + size, centerY - size],
-                          [centerX + size, centerY + size],
-                          [centerX - size, centerY + size],
-                        ].map(([x, y]) => `${x},${y}`).join(' ');
-                      } else {
-                        polygonPoints = result.normalised_polygon
-                          .map((point: number[]) => `${point[0]},${point[1]}`)
-                          .join(' ');
-                      }
-                      
-                      // Default to green for debug/test purposes, highlight on hover
-                      // Use dashed border for placeholder/test polygons
-                      const fillColor = isHovered
-                        ? 'rgba(16, 185, 129, 0.5)' // Bright green on hover
-                        : !hasPolygon
-                        ? 'rgba(255, 193, 7, 0.2)' // Yellow for placeholder/test polygons
-                        : result.setting?.empty 
-                        ? 'rgba(239, 68, 68, 0.3)' // Red for empty
-                        : result.setting?.fitted
-                        ? 'rgba(16, 185, 129, 0.3)' // Green for fitted
-                        : 'rgba(16, 185, 129, 0.3)'; // Default green for test
-                      
-                      const strokeColor = isHovered
-                        ? '#10b981' // Bright green border on hover
-                        : !hasPolygon
-                        ? '#ffc107' // Yellow border for placeholder
-                        : result.setting?.empty
-                        ? '#ef4444' // Red border
-                        : result.setting?.fitted
-                        ? '#10b981' // Green border
-                        : '#10b981'; // Default green border
-                      
-                      const strokeWidth = isHovered ? '0.01' : '0.005';
-                      
-                      return (
-                        <React.Fragment key={index}>
-                          <Polygon
-                            points={polygonPoints}
-                            fill={fillColor}
-                            stroke={strokeColor}
-                            strokeWidth={strokeWidth}
-                            strokeLinejoin="round"
-                            strokeLinecap="round"
-                            strokeDasharray={!hasPolygon ? '0.01,0.01' : undefined} // Dashed for placeholder
-                            onPress={() => {
-                              console.log('Polygon clicked:', index, result);
-                            }}
-                            {...(Platform.OS === 'web' ? {
-                              onMouseEnter: () => setHoveredPolygonIndex(index),
-                              onMouseLeave: () => setHoveredPolygonIndex(null),
-                              style: { cursor: 'pointer' },
-                            } : {})}
-                          />
-                          {/* Show slot number label for debugging - positioned at polygon center */}
-                          {!hasPolygon && (
-                            <SvgText
-                              x="0.5"
-                              y="0.5"
-                              fontSize="0.02"
-                              fill={strokeColor}
-                              textAnchor="middle"
-                              fontWeight="bold"
-                              opacity={0.9}
-                            >
-                              <TSpan x="0.5" dy="0">Slot</TSpan>
-                              <TSpan x="0.5" dy="0.025">{result.slot_index}</TSpan>
-                            </SvgText>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </Svg>
-                )}
                 {/* Debug: Show polygon count even if empty */}
                 {(!validationResults?.raw_results || validationResults.raw_results.length === 0) && validationResults && (
                   <View style={styles.debugOverlay}>
@@ -635,41 +555,29 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
         {/* Action Buttons */}
         <View style={styles.buttonGroup}>
-          <TouchableOpacity
-            style={[styles.button, styles.buttonPrimary, (!selectedImage || isProcessing) && styles.buttonDisabled]}
-            onPress={testWithImage}
-            disabled={!selectedImage || isProcessing}
-          >
-            <Text style={styles.buttonText}>📷 Test with Image</Text>
-          </TouchableOpacity>
-          
+
           <Pressable
             style={({ pressed }) => [
-              styles.button, 
-              styles.buttonSuccess, 
+              styles.button,
+              styles.buttonSuccess,
               (!selectedImage || !trayType || isProcessing) && styles.buttonDisabled,
               pressed && { opacity: 0.7 }
             ]}
-            onPress={() => {
-              if (!selectedImage || !trayType || isProcessing) {
-                Alert.alert('Cannot Validate', `Missing: ${!selectedImage ? 'Image ' : ''}${!trayType ? 'Tray Type' : ''}`);
+            onPress={(e) => {
+              // Prevent event bubbling and default behavior
+              e?.preventDefault?.();
+              e?.stopPropagation?.();
+
+              if (!selectedImage || !trayType || isProcessing || isValidationRunningRef.current) {
+                if (!selectedImage || !trayType) {
+                  Alert.alert('Cannot Validate', `Missing: ${!selectedImage ? 'Image ' : ''}${!trayType ? 'Tray Type' : ''}`);
+                }
                 return;
               }
-              
+
               runValidation();
             }}
             disabled={!selectedImage || !trayType || isProcessing}
-            // Web-specific: also handle onClick for web compatibility
-            {...(Platform.OS === 'web' && {
-              onClick: (e: any) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (!selectedImage || !trayType || isProcessing) {
-                  return;
-                }
-                runValidation();
-              }
-            })}
           >
             <Text style={styles.buttonText}>
               ✅ Validate {(!selectedImage || !trayType || isProcessing) ? '(Disabled)' : ''}
@@ -681,7 +589,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         {validationResults && (
           <View style={styles.resultsCard}>
             <Text style={styles.resultsTitle}>Validation Results</Text>
-            
+
             {isProcessing ? (
               <View style={styles.loadingContainer}>
                 <ActivityIndicator size="large" color="#9333EA" />
@@ -697,6 +605,11 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                   <Text style={styles.resultSummaryText}>
                     <Text style={styles.resultSummaryLabel}>Status:</Text> Completed
                   </Text>
+                  {actualTestResolution && (
+                    <Text style={styles.resultSummaryText}>
+                      <Text style={styles.resultSummaryLabel}>Test Resolution:</Text> {actualTestResolution.width}×{actualTestResolution.height}
+                    </Text>
+                  )}
                   {validationResults.detected_instruments && (
                     <Text style={styles.resultSummaryText}>
                       <Text style={styles.resultSummaryLabel}>Detected Instruments:</Text>{' '}
@@ -711,21 +624,157 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                   )}
                 </View>
 
+                {/* ✅ ERROR ANALYSIS DASHBOARD */}
+                {validationResults.raw_results && validationResults.raw_results.length > 0 && (
+                  <View style={styles.analysisDashboard}>
+                    <Text style={styles.analysisTitle}>📊 Accuracy Analysis</Text>
+                    <View style={styles.analysisGrid}>
+                      {/* Status breakdown */}
+                      <View style={styles.analysisCard}>
+                        <Text style={styles.analysisCardTitle}>Status</Text>
+                        <Text style={styles.analysisStatFull}>
+                          ✅ Full: {validationResults.raw_results.filter((r: any) => r.setting?.fitted).length}
+                        </Text>
+                        <Text style={styles.analysisStatEmpty}>
+                          ⬜ Empty: {validationResults.raw_results.filter((r: any) => r.setting?.empty).length}
+                        </Text>
+                        <Text style={styles.analysisStatWrong}>
+                          ❌ Wrong: {validationResults.raw_results.filter((r: any) => !r.setting?.fitted && !r.setting?.empty).length}
+                        </Text>
+                      </View>
+
+                      {/* Confidence breakdown */}
+                      <View style={styles.analysisCard}>
+                        <Text style={styles.analysisCardTitle}>Confidence</Text>
+                        <Text style={styles.analysisStatHigh}>
+                          🟢 High: {validationResults.raw_results.filter((r: any) => (r.confidence || 0) >= 0.7).length}
+                        </Text>
+                        <Text style={styles.analysisStatMedium}>
+                          🟡 Medium: {validationResults.raw_results.filter((r: any) => (r.confidence || 0) >= 0.4 && (r.confidence || 0) < 0.7).length}
+                        </Text>
+                        <Text style={styles.analysisStatLow}>
+                          🔴 Low: {validationResults.raw_results.filter((r: any) => (r.confidence || 0) < 0.4).length}
+                        </Text>
+                      </View>
+
+                      {/* Feature types */}
+                      <View style={styles.analysisCard}>
+                        <Text style={styles.analysisCardTitle}>Features</Text>
+                        {(() => {
+                          const featureTypes: { [key: string]: number } = {};
+                          validationResults.raw_results.forEach((r: any) => {
+                            const ft = r.feature_type || 'unknown';
+                            featureTypes[ft] = (featureTypes[ft] || 0) + 1;
+                          });
+                          return Object.entries(featureTypes).map(([ft, count]) => (
+                            <Text key={ft} style={styles.analysisFeatureType}>
+                              {ft}: {count}
+                            </Text>
+                          ));
+                        })()}
+                      </View>
+
+                      {/* Average metrics */}
+                      <View style={styles.analysisCard}>
+                        <Text style={styles.analysisCardTitle}>Averages</Text>
+                        <Text style={styles.analysisMetric}>
+                          Sim: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.sim_ratio || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+                        </Text>
+                        <Text style={styles.analysisMetric}>
+                          Conf: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.confidence || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+                        </Text>
+                        <Text style={styles.analysisMetric}>
+                          Thr: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.threshold || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Problem slots */}
+                    {validationResults.raw_results.filter((r: any) => r.low_confidence).length > 0 && (
+                      <View style={styles.problemSlots}>
+                        <Text style={styles.problemSlotsTitle}>⚠️ Low Confidence Slots:</Text>
+                        <Text style={styles.problemSlotsList}>
+                          {validationResults.raw_results
+                            .filter((r: any) => r.low_confidence)
+                            .map((r: any) => `#${r.slot_index + 1}`)
+                            .join(', ')}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+
                 {validationResults.raw_results && validationResults.raw_results.length > 0 && (
                   <View style={styles.resultsList}>
                     {validationResults.raw_results.map((result: any, index: number) => (
                       <View key={index} style={styles.resultItem}>
-                        <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
-                        <View
-                          style={[
-                            styles.statusBadge,
-                            result.setting?.empty ? styles.statusEmpty : styles.statusFilled,
-                          ]}
-                        >
-                          <Text style={styles.statusText}>
-                            {result.setting?.empty ? 'Empty' : 'Fitted'}
-                          </Text>
+                        <View style={styles.slotHeader}>
+                          <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
+                          <View
+                            style={[
+                              styles.statusBadge,
+                              result.setting?.empty
+                                ? styles.statusEmpty
+                                : result.setting?.fitted
+                                  ? styles.statusFilled
+                                  : styles.statusWrong,
+                            ]}
+                          >
+                            <Text style={styles.statusText}>
+                              {result.setting?.empty
+                                ? 'Empty'
+                                : result.setting?.fitted
+                                  ? 'Fitted'
+                                  : 'Wrong'}
+                            </Text>
+                          </View>
+                          {/* ✅ Low confidence warning */}
+                          {result.low_confidence && (
+                            <Text style={styles.lowConfidenceBadge}>⚠️ Low</Text>
+                          )}
+                          {result.uncertain && !result.low_confidence && (
+                            <Text style={styles.uncertainBadge}>❓</Text>
+                          )}
                         </View>
+                        {/* Similarity Scores */}
+                        {(result.sim_ratio !== undefined || result.base_sim !== undefined) && (
+                          <View style={styles.simScores}>
+                            {result.feature_type && (
+                              <Text style={[styles.simScoreText, styles.featureType]}>
+                                {result.feature_type}
+                              </Text>
+                            )}
+                            <Text style={styles.simScoreText}>
+                              <Text style={styles.simScoreLabel}>Sim: </Text>
+                              {result.base_sim !== undefined
+                                ? (result.base_sim * 100).toFixed(1)
+                                : (result.sim_ratio * result.threshold * 100).toFixed(1)}%
+                            </Text>
+                            <Text style={styles.simScoreText}>
+                              <Text style={styles.simScoreLabel}>Thr: </Text>
+                              {result.threshold !== undefined ? (result.threshold * 100).toFixed(1) : '?'}%
+                            </Text>
+                            <Text style={[
+                              styles.simScoreText,
+                              (result.base_sim !== undefined ? result.base_sim : result.sim_ratio * result.threshold) >= result.threshold
+                                ? styles.simPass
+                                : styles.simFail
+                            ]}>
+                              {(result.base_sim !== undefined ? result.base_sim : result.sim_ratio * result.threshold) >= result.threshold ? '✓' : '✗'}
+                            </Text>
+                            {/* ✅ Confidence Score */}
+                            {result.confidence !== undefined && (
+                              <Text style={[
+                                styles.simScoreText,
+                                styles.confidenceBadge,
+                                result.confidence >= 0.7 ? styles.confidenceHigh :
+                                  result.confidence >= 0.4 ? styles.confidenceMedium : styles.confidenceLow
+                              ]}>
+                                {(result.confidence * 100).toFixed(0)}%
+                              </Text>
+                            )}
+                          </View>
+                        )}
                         {result.uuid && (
                           <Text style={styles.uuid} numberOfLines={1}>
                             {result.uuid}
@@ -816,6 +865,40 @@ const styles = StyleSheet.create({
   levelButtonTextSelected: {
     color: '#fff',
   },
+  resolutionSelector: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  resolutionButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+    marginRight: 8,
+    marginBottom: 8,
+  },
+  resolutionButtonSelected: {
+    backgroundColor: '#9333EA',
+    borderColor: '#9333EA',
+  },
+  resolutionButtonText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#333',
+  },
+  resolutionButtonTextSelected: {
+    color: '#fff',
+  },
+  resolutionInfo: {
+    fontSize: 12,
+    color: '#666',
+    fontStyle: 'italic',
+    marginTop: 4,
+  },
   imagePickerButton: {
     backgroundColor: '#9333EA',
     paddingVertical: 12,
@@ -838,9 +921,9 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
     ...(Platform.OS === 'web' ? {
-      maxWidth: '95vw', // Even larger for web debugging
+      maxWidth: '95vw' as any, // Even larger for web debugging
       minHeight: 600,
-      maxHeight: '80vh', // Limit height so it doesn't take entire screen
+      maxHeight: '80vh' as any, // Limit height so it doesn't take entire screen
     } : {
       maxWidth: 600,
     }),
@@ -974,12 +1057,16 @@ const styles = StyleSheet.create({
     // Remove maxHeight - let parent page handle scrolling
   },
   resultItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'column',
     padding: 12,
     marginBottom: 8,
     backgroundColor: '#fff',
     borderRadius: 8,
+    gap: 4,
+  },
+  slotHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
   slotIndex: {
@@ -999,15 +1086,212 @@ const styles = StyleSheet.create({
   statusFilled: {
     backgroundColor: '#d1fae5',
   },
+  statusWrong: {
+    backgroundColor: '#fee2e2', // Red background for wrong (same as empty)
+  },
   statusText: {
     fontSize: 12,
     fontWeight: '600',
     color: '#333',
   },
-  uuid: {
+  simScores: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#f3f4f6',
+  },
+  simScoreText: {
+    fontSize: 11,
+    color: '#666',
+  },
+  simScoreLabel: {
+    fontWeight: '600',
+    color: '#9333EA',
+  },
+  featureType: {
+    backgroundColor: '#f3e8ff',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    color: '#7c3aed',
+    fontWeight: '600',
+    fontSize: 10,
+  },
+  simPass: {
+    color: '#10b981',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  simFail: {
+    color: '#ef4444',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  confidenceBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    fontWeight: '700',
+    fontSize: 10,
+    marginLeft: 4,
+  },
+  confidenceHigh: {
+    backgroundColor: '#d1fae5',
+    color: '#065f46',
+  },
+  confidenceMedium: {
+    backgroundColor: '#fef3c7',
+    color: '#92400e',
+  },
+  confidenceLow: {
+    backgroundColor: '#fee2e2',
+    color: '#991b1b',
+  },
+  lowConfidenceBadge: {
+    backgroundColor: '#fef3c7',
+    color: '#92400e',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    fontSize: 10,
+    fontWeight: '700',
+    marginLeft: 4,
+  },
+  uncertainBadge: {
+    paddingHorizontal: 4,
+    fontSize: 12,
+    marginLeft: 2,
+  },
+  // ✅ Error Analysis Dashboard styles
+  analysisDashboard: {
+    marginTop: 16,
+    padding: 12,
+    backgroundColor: '#f9fafb',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+  },
+  analysisTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#374151',
+    marginBottom: 12,
+  },
+  analysisGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  analysisCard: {
     flex: 1,
+    minWidth: '45%',
+    backgroundColor: '#fff',
+    padding: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+  },
+  analysisCardTitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6b7280',
+    marginBottom: 6,
+    textTransform: 'uppercase',
+  },
+  analysisStatFull: {
+    fontSize: 12,
+    color: '#059669',
+    marginBottom: 2,
+  },
+  analysisStatEmpty: {
+    fontSize: 12,
+    color: '#6b7280',
+    marginBottom: 2,
+  },
+  analysisStatWrong: {
+    fontSize: 12,
+    color: '#dc2626',
+    marginBottom: 2,
+  },
+  analysisStatHigh: {
+    fontSize: 12,
+    color: '#059669',
+    marginBottom: 2,
+  },
+  analysisStatMedium: {
+    fontSize: 12,
+    color: '#d97706',
+    marginBottom: 2,
+  },
+  analysisStatLow: {
+    fontSize: 12,
+    color: '#dc2626',
+    marginBottom: 2,
+  },
+  analysisFeatureType: {
+    fontSize: 11,
+    color: '#7c3aed',
+    marginBottom: 2,
+  },
+  analysisMetric: {
+    fontSize: 12,
+    color: '#374151',
+    marginBottom: 2,
+  },
+  problemSlots: {
+    marginTop: 12,
+    padding: 10,
+    backgroundColor: '#fef3c7',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+  },
+  problemSlotsTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400e',
+    marginBottom: 4,
+  },
+  problemSlotsList: {
+    fontSize: 12,
+    color: '#92400e',
+  },
+  uuid: {
     fontSize: 12,
     color: '#666',
     fontFamily: 'monospace',
+    marginTop: 4,
+  },
+  resultsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  mockBadge: {
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+  },
+  mockBadgeText: {
+    color: '#92400e',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  mockNote: {
+    fontSize: 11,
+    color: '#666',
+    fontStyle: 'italic',
+    marginBottom: 16,
+    padding: 8,
+    backgroundColor: '#fff',
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
   },
 });

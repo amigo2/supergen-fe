@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 // Helper function to clean environment variables (remove all whitespace)
 function cleanEnvVar(value: string | undefined): string {
   if (!value) return '';
@@ -11,6 +13,12 @@ function cleanEnvVar(value: string | undefined): string {
 const getDefaultApiUrl = () => {
   // Always default to localhost in development
   if (__DEV__) {
+    // WEB SPECIFIC: Always use localhost for web to avoid CORS/Network issues with LAN IPs
+    if (Platform.OS === 'web') {
+      console.log('🔵 [Config] Web detected, forcing localhost for API');
+      return 'http://localhost:5003';
+    }
+
     // Check if we have a local IP override for physical device testing (highest priority)
     // For physical devices, use your Mac's local IP instead of localhost
     // Set EXPO_PUBLIC_LOCAL_IP to your Mac's IP (e.g., 192.168.1.131)
@@ -19,14 +27,14 @@ const getDefaultApiUrl = () => {
       console.log('🔵 [Config] Using local IP for physical device:', localIp);
       return `http://${localIp}:5003`;
     }
-    
+
     // Check for explicit API URL (only if LOCAL_IP is not set)
     const envUrl = process.env.EXPO_PUBLIC_API_URL;
     if (envUrl) {
       console.log('🔵 [Config] Using API URL from env var:', envUrl);
       return envUrl;
     }
-    
+
     // Default: use localhost (works for simulator/emulator)
     console.log('🔵 [Config] Using default localhost API URL');
     return 'http://localhost:5003';
@@ -41,25 +49,31 @@ const getDefaultApiUrl = () => {
 const getMlApiUrl = () => {
   // In development, prioritize local IP override, then localhost
   if (__DEV__) {
+    // WEB SPECIFIC: Always use localhost for web to avoid CORS/Network issues with LAN IPs
+    if (Platform.OS === 'web') {
+      console.log('🔵 [Config] Web detected, forcing localhost for ML service');
+      return 'http://localhost:5004';
+    }
+
     // Check if we have a local IP override for physical device testing (highest priority)
     const localIp = process.env.EXPO_PUBLIC_LOCAL_IP;
     if (localIp) {
       console.log('🔵 [Config] Using local IP for ML service:', localIp);
       return `http://${localIp}:5004`;
     }
-    
+
     // Check for explicit ML API URL (only if LOCAL_IP is not set)
     const envUrl = process.env.EXPO_PUBLIC_ML_API_URL;
     if (envUrl) {
       console.log('🔵 [Config] Using ML API URL from env var:', envUrl);
       return envUrl;
     }
-    
+
     // Default: use localhost ML service (port 5004)
     console.log('🔵 [Config] Using default localhost ML API URL');
     return 'http://localhost:5004';
   }
-  
+
   // Production: use env var, Lambda Function URL, or fallback to ML Lambda URL
   const mlUrl = process.env.EXPO_PUBLIC_ML_API_URL || process.env.EXPO_PUBLIC_ML_LAMBDA_FUNCTION_URL;
   if (mlUrl) {
@@ -73,7 +87,13 @@ const getMlApiUrl = () => {
 export const APP_CONFIG = {
   apiBaseUrl: getDefaultApiUrl(),
   mlApiBaseUrl: getMlApiUrl(), // ML Lambda URL for validation endpoints
-  
+
+  // Helper to detect if we're using local inference (for full quality processing)
+  isLocalInference: () => {
+    const mlUrl = getMlApiUrl();
+    return mlUrl.includes('localhost') || mlUrl.includes('127.0.0.1') || (__DEV__ && !mlUrl.includes('lambda-url'));
+  },
+
   // Cognito configurations will be set via environment variables
   // All values are cleaned to remove any whitespace
   cognito: {

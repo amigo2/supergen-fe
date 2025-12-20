@@ -1,6 +1,7 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { APP_CONFIG } from './config';
 
 /**
  * Image utilities for Phase 1
@@ -35,24 +36,32 @@ export interface ProcessedImage {
  * Get optimal camera resolution based on network speed
  * - 5G/WiFi: Use full resolution (4032x3024 or 5472x3648)
  * - 4G: Use high resolution (4032x3024) or medium (3024x2268) if bandwidth limited
+ * 
+ * NOTE: For local inference, this is not used - full quality is always used.
+ * This function is only relevant for cloud/Lambda inference.
  */
 export function getOptimalResolution(networkType: 'wifi' | '4g' | '5g' | 'unknown'): {
   width: number;
   height: number;
 } {
-  switch (networkType) {
-    case 'wifi':
-    case '5g':
-      // Maximum resolution - best quality (20MP)
-      return { width: 5472, height: 3648 }; // 20MP maximum
-    case '4g':
-      // High resolution - good quality (12MP)
-      return { width: 4032, height: 3024 }; // 12MP
-    case 'unknown':
-    default:
-      // Default to maximum resolution
-      return { width: 5472, height: 3648 }; // 20MP maximum
-  }
+  // TODO: Re-enable when cloud inference strategy is decided
+  // For now, always return max resolution - cloud processing will be handled separately
+  // switch (networkType) {
+  //   case 'wifi':
+  //   case '5g':
+  //     // Maximum resolution - best quality (20MP)
+  //     return { width: 5472, height: 3648 }; // 20MP maximum
+  //   case '4g':
+  //     // High resolution - good quality (12MP)
+  //     return { width: 4032, height: 3024 }; // 12MP
+  //   case 'unknown':
+  //   default:
+  //     // Default to maximum resolution
+  //     return { width: 5472, height: 3648 }; // 20MP maximum
+  // }
+  
+  // Always return max resolution - cloud processing will be handled via S3 or other strategy
+  return { width: 5472, height: 3648 }; // 20MP maximum
 }
 
 /**
@@ -63,9 +72,13 @@ export async function processCapturedImage(
   imageUri: string,
   options: ImageCaptureOptions = {}
 ): Promise<ProcessedImage> {
-  const quality = options.quality ?? 0.87; // 87% - between 85-90%
-  const maxWidth = options.maxWidth ?? 4032;
-  const maxHeight = options.maxHeight ?? 3024;
+  // ✅ LOCAL INFERENCE: Use full quality (no compression, no resizing)
+  // ✅ CLOUD INFERENCE: Use optimized quality for upload size
+  const isLocal = APP_CONFIG.isLocalInference();
+  
+  const quality = isLocal ? 1.0 : (options.quality ?? 0.87); // Full quality for local, 87% for cloud
+  const maxWidth = isLocal ? 99999 : (options.maxWidth ?? 4032); // No max width limit for local
+  const maxHeight = isLocal ? 99999 : (options.maxHeight ?? 3024); // No max height limit for local
 
   // Load image to get original dimensions
   const imageInfo = await ImageManipulator.manipulateAsync(
@@ -74,6 +87,28 @@ export async function processCapturedImage(
     { format: ImageManipulator.SaveFormat.JPEG }
   );
 
+  // ✅ LOCAL INFERENCE: Skip all processing - use original image at full quality
+  if (isLocal) {
+    console.log('✅ [imageUtils] LOCAL MODE: Using original image at full quality (no compression/resizing)');
+    console.log('📐 [imageUtils] Original resolution:', `${imageInfo.width}x${imageInfo.height}`);
+    
+    // Read original image as base64 without any processing
+    const base64 = await imageToBase64(imageUri);
+    
+    const sizeMB = (base64.length * 3) / 4 / (1024 * 1024);
+    
+    return {
+      uri: imageUri,
+      base64,
+      width: imageInfo.width,
+      height: imageInfo.height,
+      size: base64.length * 3 / 4, // Approximate size in bytes
+      quality: 100, // Full quality
+      shouldUseAsyncEndpoint: sizeMB > 5, // Still check size for endpoint routing
+    };
+  }
+  
+  // ✅ CLOUD INFERENCE: Apply compression and resizing for upload optimization
   // Calculate resize if needed
   // Strategy: Ensure minimum resolution for ML models, then resize to optimal if larger
   // CRITICAL: ML models require minimum 3024x2268 (7MP) for accurate inference
@@ -140,16 +175,16 @@ export async function processCapturedImage(
   
   // Log resize decision
   if (resizeWidth !== imageInfo.width || resizeHeight !== imageInfo.height) {
-    console.log('📐 [imageUtils] Resizing image:', {
+    console.log('📐 [imageUtils] CLOUD MODE: Resizing image:', {
       original: `${imageInfo.width}x${imageInfo.height}`,
       resized: `${resizeWidth}x${resizeHeight}`,
       maxTarget: `${maxWidth}x${maxHeight}`,
     });
   } else {
-    console.log('✅ [imageUtils] Keeping original resolution:', `${imageInfo.width}x${imageInfo.height}`);
+    console.log('✅ [imageUtils] CLOUD MODE: Keeping original resolution:', `${imageInfo.width}x${imageInfo.height}`);
   }
 
-  // Compress image with quality 85-90%
+  // Compress image with quality 85-90% (for cloud upload)
   const manipulated = await ImageManipulator.manipulateAsync(
     imageUri,
     resizeWidth !== imageInfo.width || resizeHeight !== imageInfo.height

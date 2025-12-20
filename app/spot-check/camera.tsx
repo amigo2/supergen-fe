@@ -122,16 +122,15 @@ export default function CameraScreen() {
         });
       }
 
-      // Get optimal resolution based on network (for compression target)
-      const resolution = getOptimalResolution(networkType);
-      
-      // Process image: resize to optimal resolution and compress (like test image)
-      // This matches the test validation card's compression logic
-      // Note: If captured resolution is lower than target, we'll upscale (not ideal but better than nothing)
+      // Process image: For local inference, uses full quality automatically
+      // For cloud, will use optimized quality (handled by processCapturedImage)
+      // Note: getOptimalResolution is commented out - local always uses full quality
       const processed = await processCapturedImage(photo.uri, {
-        quality: 0.85, // 85% JPEG quality (matches test validation card)
-        maxWidth: resolution.width, // Max 4032x3024 or 5472x3648
-        maxHeight: resolution.height,
+        // Options are ignored for local inference (full quality used)
+        // For cloud, these would be used but we'll implement S3 strategy later
+        quality: 0.85, // Only used for cloud
+        maxWidth: 5472, // Only used for cloud
+        maxHeight: 3648, // Only used for cloud
       });
       
       // Warn if we had to upscale
@@ -357,20 +356,21 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
     pointerEvents: 'none', // Allow touches to pass through
   },
   guideFrame: {
-    // Use height-based sizing to match Android's fillMaxSize behavior
-    // In landscape, constrain by height to ensure it fits on screen
-    height: '70%', // Smaller height to make guide frame smaller
-    aspectRatio: 3 / 2, // 3:2 landscape aspect ratio (matches Android app)
-    borderWidth: 3,
-    borderColor: 'rgba(0, 255, 0, 0.8)', // Green with 80% opacity
+    // Match the "square of action" dimensions from PolygonOverlay and Android app
+    // These are the same dimensions used for ML inference alignment
+    position: 'absolute',
+    left: '11%',   // 11% from left (matches PolygonOverlay)
+    top: '23%',    // 23% from top (matches PolygonOverlay)
+    width: '78%',  // 78% of width (matches PolygonOverlay)
+    height: '54%', // 54% of height (matches PolygonOverlay)
+    borderWidth: 4,
+    borderColor: 'rgba(0, 255, 0, 0.8)', // Green with 80% opacity (matches Android green overlay)
     borderRadius: 8,
     backgroundColor: 'transparent',
-    maxWidth: '90%', // Ensure it doesn't exceed screen width
+    // No maxWidth constraint - using percentage-based positioning to match PolygonOverlay dimensions
   },
   guideText: {
     position: 'absolute',

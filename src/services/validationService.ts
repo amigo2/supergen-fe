@@ -128,14 +128,16 @@ function transformValidationResults(rawResults: any): ValidationRunResponse['val
       // Categorize based on setting (same logic as tray_builder)
       // empty=true → missing instrument
       // fitted=true → detected instrument
+      // empty=false AND fitted=false → wrong/misfit (don't add to detected or missing)
       if (item.setting?.empty === true) {
         missing.push(instrument);
       } else if (item.setting?.fitted === true) {
         detected.push(instrument);
       } else {
-        // Default to detected if unclear (shouldn't happen, but handle it)
-        console.warn(`⚠️ [transformValidationResults] Unclear status for ${item.uuid}, defaulting to detected:`, item.setting);
-        detected.push(instrument);
+        // Wrong/misfit - don't add to detected or missing, just keep in raw_results
+        // This is correct behavior: wrong predictions should not be counted as detected
+        console.log(`ℹ️ [transformValidationResults] Slot ${item.slot_index}: Wrong/misfit status (not counted as detected):`, item.setting);
+        // Don't push to detected or missing - it stays in raw_results only
       }
     });
 
@@ -248,6 +250,16 @@ export class ValidationService {
       const endpoint = '/api/v2/validations/runs/compat-mobile';
       const fullUrl = `${APP_CONFIG.mlApiBaseUrl}${endpoint}`;
       console.log('🔵 [ValidationService] Calling ML endpoint:', fullUrl);
+      
+      // Check if we have auth token before making request
+      const { authService } = await import('./authService');
+      const stored = await authService.getStoredTokens();
+      console.log('🔵 [ValidationService] Auth check:', {
+        hasTokens: !!stored,
+        hasAccessToken: !!stored?.tokens?.accessToken,
+        mlApiBaseUrl: APP_CONFIG.mlApiBaseUrl,
+        isLocal: APP_CONFIG.isLocalInference(),
+      });
       
       const response = await mlApiClient.post(
         endpoint,
