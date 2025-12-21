@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform, Dimensions } from 'react-native';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAppDispatch } from '../../src/hooks/useAppDispatch';
 import { processCapturedImage, getNetworkType, getOptimalResolution } from '../../src/utils/imageUtils';
 import { setImage } from '../../src/stores/validationSlice';
 import LoadingScreen from '../../src/components/LoadingScreen';
+import PolygonOverlay from '../../src/components/PolygonOverlay';
 
 /**
  * Camera Capture Screen
@@ -17,9 +18,11 @@ import LoadingScreen from '../../src/components/LoadingScreen';
  * - Network-adaptive resolution
  * - Image compression (85-90% JPEG quality)
  * - Size management for endpoint routing
+ * - Correct 4:3 Aspect Ratio preview and Overlay
  */
 export default function CameraScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams();
   const dispatch = useAppDispatch();
   const [facing, setFacing] = useState<CameraType>('back');
   const [permission, requestPermission] = useCameraPermissions();
@@ -27,6 +30,9 @@ export default function CameraScreen() {
   const [networkType, setNetworkType] = useState<'wifi' | '4g' | '5g' | 'unknown'>('unknown');
   const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
   const cameraRef = useRef<CameraView>(null);
+
+  // Layout state for 4:3 constraint
+  const [containerLayout, setContainerLayout] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     // Get network type for adaptive resolution
@@ -39,7 +45,7 @@ export default function CameraScreen() {
           // Get available picture sizes (no argument - returns all available sizes)
           const sizes = await cameraRef.current.getAvailablePictureSizesAsync();
           console.log('📸 Available picture sizes:', sizes);
-          
+
           if (sizes && sizes.length > 0) {
             // Find the highest resolution by calculating total pixels
             const highestSize = sizes.reduce((max, current) => {
@@ -49,7 +55,7 @@ export default function CameraScreen() {
               const currentPixels = parseInt(currentParts[0]) * parseInt(currentParts[1]);
               return currentPixels > maxPixels ? current : max;
             });
-            
+
             console.log('✅ Setting picture size to maximum:', highestSize);
             setPictureSize(highestSize);
           }
@@ -112,7 +118,7 @@ export default function CameraScreen() {
         uri: photo.uri.substring(0, 50) + '...',
         aspectRatio: (photo.width / photo.height).toFixed(2),
       });
-      
+
       // Warn if resolution is too low (below minimum required for ML models)
       if (photo.width < 3000 || photo.height < 2000) {
         console.warn('⚠️ [Camera] Captured resolution is lower than expected:', {
@@ -132,7 +138,7 @@ export default function CameraScreen() {
         maxWidth: 5472, // Only used for cloud
         maxHeight: 3648, // Only used for cloud
       });
-      
+
       // Warn if we had to upscale
       if (photo.width < processed.width || photo.height < processed.height) {
         console.warn('⚠️ [Camera] Image was upscaled:', {
@@ -156,6 +162,15 @@ export default function CameraScreen() {
         width: processed.width,
         height: processed.height,
       }));
+
+      // Check for returnTo param
+      // If present, go back (or to specific route) instead of scanning
+      // This allows TestValidationCard to use this camera
+      if (params.returnTo) {
+        console.log('✅ [Camera] Returning to previous screen (Test Validation mode)');
+        router.back();
+        return;
+      }
 
       // Navigate to scanning progress screen (new intermediate screen)
       router.push('/spot-check/scanning');
@@ -197,17 +212,82 @@ export default function CameraScreen() {
     );
   }
 
+  // Calculate the 4:3 dimension that fits in the container
+  const getCameraDimensions = () => {
+    if (!containerLayout) return { width: 0, height: 0, x: 0, y: 0 };
+
+    // We want 4:3 aspect ratio (e.g. 4032/3024 = 1.333...)
+    const targetAspect = 4 / 3;
+    const containerAspect = containerLayout.width / containerLayout.height;
+
+    let width, height;
+
+    if (containerAspect > targetAspect) {
+      // Container is wider than 4:3 (e.g. 16:9 landscape)
+      // Fit height, calculate width
+      height = containerLayout.height;
+      width = height * targetAspect;
+    } else {
+      // Container is taller than 4:3 (unlikely in landscape, but possible)
+      // Fit width, calculate height
+      width = containerLayout.width;
+      height = width / targetAspect;
+    }
+
+    // Center it
+    const x = (containerLayout.width - width) / 2;
+    const y = (containerLayout.height - height) / 2;
+
+    return { width, height, x, y };
+  };
+
+  const cameraDims = getCameraDimensions();
+
   return (
     <View style={styles.container}>
-      <CameraView
-        ref={cameraRef}
-        style={styles.camera}
-        facing={facing}
-        mode="picture"
-        pictureSize={pictureSize} // Set to maximum available resolution
-      />
-      
-      {/* Overlay using absolute positioning (CameraView doesn't support children) */}
+      {/* Container for Camera Preview + Overlay */}
+      <View
+        style={styles.previewContainer}
+        onLayout={(e) => setContainerLayout(e.nativeEvent.layout)}
+      >
+        {containerLayout && cameraDims.width > 0 && (
+          <View
+            style={{
+              position: 'absolute',
+              left: cameraDims.x,
+              top: cameraDims.y,
+              width: cameraDims.width,
+              height: cameraDims.height,
+              overflow: 'hidden', // Ensure content stays within 4:3 bounds
+            }}
+          >
+            <CameraView
+              ref={cameraRef}
+              style={{ flex: 1 }}
+              facing={facing}
+              mode="picture"
+              pictureSize={pictureSize} // Set to maximum available resolution
+            />
+            {/* Overlay: Rendered exactly as in TestValidationCard */}
+            <PolygonOverlay
+              polygons={[]} // No polygons initially
+              imageWidth={4032} // Mock full resolution
+              imageHeight={3024} // Mock full resolution
+              showGuideFrame={true}
+              displayedLayout={{
+                x: 0, // Relative to the CameraView container (which is 4:3)
+                y: 0,
+                width: cameraDims.width,
+                height: cameraDims.height
+              }}
+            // We pass containerLayout which is irrelevant here because we pass displayedLayout
+            />
+            <Text style={styles.guideText}>Align tray with guide before you proceed</Text>
+          </View>
+        )}
+      </View>
+
+      {/* UI Controls Overlay (Full Screen) */}
       <View style={styles.overlay}>
         <View style={styles.header}>
           <TouchableOpacity
@@ -218,9 +298,9 @@ export default function CameraScreen() {
           </TouchableOpacity>
           <View style={styles.networkIndicator}>
             <Text style={styles.networkText}>
-              {networkType === 'wifi' ? '📶 WiFi' : 
-               networkType === '5g' ? '📶 5G' : 
-               networkType === '4g' ? '📶 4G' : '📶 Unknown'}
+              {networkType === 'wifi' ? '📶 WiFi' :
+                networkType === '5g' ? '📶 5G' :
+                  networkType === '4g' ? '📶 4G' : '📶 Unknown'}
             </Text>
           </View>
         </View>
@@ -240,19 +320,13 @@ export default function CameraScreen() {
             style={[styles.alignScanButton, isCapturing && styles.alignScanButtonDisabled]}
             onPress={handleCapture}
             disabled={isCapturing}
-            // Note: No orientation check - allows capture at any angle (unlike Android app)
+          // Note: No orientation check - allows capture at any angle (unlike Android app)
           >
             <Text style={styles.alignScanButtonText}>
               {isCapturing ? 'Processing...' : 'Align & Scan'}
             </Text>
           </TouchableOpacity>
         </View>
-      </View>
-
-      {/* Green rectangular guide overlay - similar to Android app */}
-      <View style={styles.guideOverlay}>
-        <View style={styles.guideFrame} />
-        <Text style={styles.guideText}>Align tray with guide before you proceed</Text>
       </View>
 
       {isCapturing && (
@@ -267,10 +341,17 @@ export default function CameraScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000',
+    backgroundColor: '#000', // Black background for bars
   },
-  camera: {
-    flex: 1,
+  previewContainer: {
+    flex: 1, // Start below header/footer if needed, but here we want full screen minus overlap
+    // Actually we want camera to be "behind" controls
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
   },
   overlay: {
     position: 'absolute',
@@ -280,6 +361,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: 'transparent',
     justifyContent: 'space-between',
+    zIndex: 10, // Ensure header/footer controls are clickable
   },
   header: {
     flexDirection: 'row',
@@ -350,31 +432,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  guideOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    pointerEvents: 'none', // Allow touches to pass through
-  },
-  guideFrame: {
-    // Match the "square of action" dimensions from PolygonOverlay and Android app
-    // These are the same dimensions used for ML inference alignment
-    position: 'absolute',
-    left: '11%',   // 11% from left (matches PolygonOverlay)
-    top: '23%',    // 23% from top (matches PolygonOverlay)
-    width: '78%',  // 78% of width (matches PolygonOverlay)
-    height: '54%', // 54% of height (matches PolygonOverlay)
-    borderWidth: 4,
-    borderColor: 'rgba(0, 255, 0, 0.8)', // Green with 80% opacity (matches Android green overlay)
-    borderRadius: 8,
-    backgroundColor: 'transparent',
-    // No maxWidth constraint - using percentage-based positioning to match PolygonOverlay dimensions
-  },
   guideText: {
     position: 'absolute',
-    bottom: 120, // Position above the capture button
+    bottom: 40, // Position relative to the camera view bottom
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
@@ -383,7 +443,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderRadius: 8,
-    marginHorizontal: 20,
+    alignSelf: 'center',
   },
   capturingOverlay: {
     position: 'absolute',
@@ -394,6 +454,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.7)',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 20, // Topmost
   },
   capturingText: {
     color: '#fff',

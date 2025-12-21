@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useAppSelector } from '../hooks/useAppSelector';
 import {
   View,
   Text,
@@ -10,6 +12,8 @@ import {
   ActivityIndicator,
   Image,
   Platform,
+  Modal,
+  ScrollView,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -48,10 +52,62 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [containerDimensions, setContainerDimensions] = useState<{ width: number; height: number } | null>(null);
   const [displayedImageLayout, setDisplayedImageLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [hoveredPolygonIndex, setHoveredPolygonIndex] = useState<number | null>(null);
-  const [testResolution, setTestResolution] = useState<string>('original'); // Resolution testing
-  const [actualTestResolution, setActualTestResolution] = useState<{ width: number; height: number } | null>(null); // Actual resolution used
+  const [testResolution, setTestResolution] = useState<string>('original');
+  const [actualTestResolution, setActualTestResolution] = useState<{ width: number; height: number } | null>(null);
+
+  // Zoom Modal State
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [zoomLayout, setZoomLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+
   const imageRef = React.useRef<any>(null);
-  const isValidationRunningRef = React.useRef<boolean>(false); // Guard against multiple simultaneous validations
+  const router = useRouter();
+  const reduxImageUri = useAppSelector((state) => state.validation.imageUri);
+  const isValidationRunningRef = React.useRef<boolean>(false);
+
+  const handleImagePress = () => {
+    if (imageUri) {
+      setIsZoomed(true);
+    }
+  };
+
+  // Timer Effect
+  React.useEffect(() => {
+    let interval: NodeJS.Timeout;
+
+    if (isProcessing) {
+      const startTime = Date.now();
+      interval = setInterval(() => {
+        const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000);
+        const minutes = Math.floor(elapsedSeconds / 60);
+        const seconds = elapsedSeconds % 60;
+        setProgress(`${minutes}:${seconds.toString().padStart(2, '0')}`);
+      }, 1000);
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isProcessing]);
+
+  // Sync image from Redux (captured via CameraScreen)
+  React.useEffect(() => {
+    if (reduxImageUri && reduxImageUri !== imageUri) {
+      console.log('✅ [TestValidationCard] Syncing image from Redux:', reduxImageUri);
+      setImageUri(reduxImageUri);
+      setSelectedImage(reduxImageUri);
+      // Reset validation state for new image
+      setValidationResults(null);
+      setValidationError(null);
+      setActualTestResolution(null);
+
+      // Get dimensions for the new image
+      Image.getSize(reduxImageUri, (width, height) => {
+        setImageDimensions({ width, height });
+      }, (error) => {
+        console.warn('⚠️ [TestValidationCard] Failed to get image size:', error);
+      });
+    }
+  }, [reduxImageUri]);
 
   // Calculate where the image is actually displayed (with resizeMode="contain")
   // Use useCallback to prevent infinite loops from function recreation
@@ -128,33 +184,12 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   };
 
   const takePhoto = async () => {
-    try {
-      // Request permissions
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission denied', 'We need camera permissions to take photos.');
-        return;
-      }
-
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        allowsEditing: false,
-        quality: 1,
-      });
-
-      if (!result.canceled && result.assets[0]) {
-        const asset = result.assets[0];
-        setImageUri(asset.uri);
-        setSelectedImage(asset.uri);
-        setImageDimensions({ width: asset.width, height: asset.height });
-        setValidationResults(null);
-        setValidationError(null);
-        setActualTestResolution(null);
-      }
-    } catch (error) {
-      console.error('Error taking photo:', error);
-      Alert.alert('Error', 'Failed to take photo');
-    }
+    // Navigate to our custom Camera Screen which has the overlay
+    // Pass returnTo param so it knows to come back here instead of proceeding to scanning
+    router.push({
+      pathname: '/spot-check/camera',
+      params: { returnTo: 'test-validation' }
+    });
   };
 
   const imageToBase64 = async (uri: string, targetResolution?: { width: number; height: number }): Promise<{ base64: string; actualResolution: { width: number; height: number } }> => {
@@ -275,7 +310,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     setIsProcessing(true);
     setValidationError(null);
     setValidationResults(null);
-    setProgress('0:10');
+    setProgress('0:00'); // Start at 0:00
 
     try {
       // Get auth token
@@ -434,7 +469,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
           {imageUri && (
             <View style={styles.imagePreview}>
-              <View
+              <Pressable
+                onPress={handleImagePress}
                 style={styles.imageContainer}
                 onLayout={(e) => {
                   // Get container dimensions
@@ -540,14 +576,9 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                     </Text>
                   </View>
                 )}
-              </View>
+              </Pressable>
               <Text style={styles.imageName} numberOfLines={1}>
-                Image selected
-                {validationResults?.raw_results && (
-                  <Text style={styles.polygonCount}>
-                    {' '}• {validationResults.raw_results.length} slots
-                  </Text>
-                )}
+                Image selected {validationResults?.raw_results && (` • ${validationResults.raw_results.length} slots`)} (Tap or Pinch to zoom)
               </Text>
             </View>
           )}
@@ -749,6 +780,11 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                               {result.base_sim !== undefined
                                 ? (result.base_sim * 100).toFixed(1)
                                 : (result.sim_ratio * result.threshold * 100).toFixed(1)}%
+                              {(result.px_sim !== undefined && result.feat_sim !== undefined && (result.px_sim > 0 || result.feat_sim > 0)) && (
+                                <Text style={{ fontSize: 10, color: '#666' }}>
+                                  {' '}(Px: {(result.px_sim * 100).toFixed(0)}%, Feat: {(result.feat_sim * 100).toFixed(0)}%)
+                                </Text>
+                              )}
                             </Text>
                             <Text style={styles.simScoreText}>
                               <Text style={styles.simScoreLabel}>Thr: </Text>
@@ -788,8 +824,105 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             )}
           </View>
         )}
+
+        {/* MOCK Unified Processing Overlay (matches CameraScreen) */}
+        {isProcessing && (
+          <View style={styles.processingOverlay}>
+            <ActivityIndicator size="large" color="#ffffff" />
+            <Text style={styles.processingText}>Processing image...</Text>
+            <Text style={styles.processingSubtext}>{progress || 'Please wait'}</Text>
+          </View>
+        )}
+
+        {/* Zoom Modal */}
+        <Modal
+          visible={isZoomed}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => setIsZoomed(false)}
+        >
+          <View style={styles.modalContainer}>
+            <TouchableOpacity
+              style={styles.modalCloseButton}
+              onPress={() => setIsZoomed(false)}
+            >
+              <Text style={styles.modalCloseText}>✕ Close</Text>
+            </TouchableOpacity>
+
+            <View
+              style={styles.modalContent}
+              onLayout={(e) => {
+                const { width, height } = e.nativeEvent.layout;
+                // Only recalculate if we have valid dimensions
+                if (imageDimensions && width > 0 && height > 0) {
+                  // Calculate layout for zoomed view
+                  const imgAspect = imageDimensions.width / imageDimensions.height;
+                  const containerAspect = width / height;
+
+                  let displayedWidth, displayedHeight, offsetX = 0, offsetY = 0;
+
+                  if (imgAspect > containerAspect) {
+                    displayedWidth = width;
+                    displayedHeight = width / imgAspect;
+                    offsetY = (height - displayedHeight) / 2;
+                  } else {
+                    displayedHeight = height;
+                    displayedWidth = height * imgAspect;
+                    offsetX = (width - displayedWidth) / 2;
+                  }
+
+                  setZoomLayout({ x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight });
+                }
+              }}
+            >
+              <ScrollView
+                maximumZoomScale={5}
+                minimumZoomScale={1}
+                showsHorizontalScrollIndicator={false}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ width: '100%', height: '100%' }}
+                centerContent={true}
+              >
+                {imageUri && (
+                  <>
+                    <Image
+                      source={{ uri: imageUri }}
+                      style={styles.modalImage}
+                      resizeMode="contain"
+                    />
+
+                    {validationResults && zoomLayout && (
+                      (() => {
+                        const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
+                        // Ensure raw_results is an array
+                        const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
+
+                        const polygons = rawResults.map((r: any) => ({
+                          points: r.normalised_polygon || [],
+                          status: (r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing'),
+                          uuid: r.uuid || `slot-${r.slot_index}`,
+                        }));
+                        return (
+                          <PolygonOverlay
+                            polygons={polygons}
+                            imageWidth={finalDims.width}
+                            imageHeight={finalDims.height}
+                            displayedLayout={zoomLayout}
+                            containerStyle={styles.polygonOverlay}
+                            showGuideFrame={true}
+                          />
+                        );
+                      })()
+                    )}
+                  </>
+                )}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+
       </View>
-    </View>
+    </View >
   );
 }
 
@@ -1293,5 +1426,58 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     borderWidth: 1,
     borderColor: '#e5e7eb',
+  },
+  // Unified Processing Overlay Styles
+  processingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 100, // Ensure it covers everything
+    borderRadius: 12, // Match card radius
+  },
+  processingText: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+    marginTop: 16,
+  },
+  processingSubtext: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 14,
+    marginTop: 8,
+  },
+  modalContainer: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.95)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContent: {
+    width: '100%',
+    height: '100%',
+    flex: 1,
+  },
+  modalImage: {
+    width: '100%',
+    height: '100%',
+  },
+  modalCloseButton: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    zIndex: 200,
+    padding: 10,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: 8,
+  },
+  modalCloseText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 16,
   },
 });
