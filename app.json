@@ -52,6 +52,15 @@
     },
     "plugins": [
       [
+        "expo-asset",
+        {
+          "assets": [
+            "./assets/models/superpoint.onnx",
+            "./assets/models/superpoint_lightglue.onnx"
+          ]
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to capture tray images for validation."

@@ -236,7 +236,7 @@ export default function PolygonOverlay({
 
             return (
               <Polygon
-                key={polygon.uuid || index}
+                key={`${polygon.uuid || 'poly'}-${index}`}
                 points={points}
                 fill={color}
                 fillOpacity={0.3}

@@ -21,6 +21,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import Svg, { Polygon, Path, Text as SvgText, TSpan, Rect, G } from 'react-native-svg';
 import { validationService } from '../services/validationService';
 import { authService } from '../services/authService';
+import { onnxService } from '../services/OnnxInferenceService';
 import { APP_CONFIG } from '../utils/config';
 import PolygonOverlay from './PolygonOverlay';
 
@@ -390,9 +391,34 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
       setValidationError(errorMessage);
       Alert.alert('Validation Error', errorMessage);
-    } finally {
       setIsProcessing(false);
       isValidationRunningRef.current = false; // Clear guard
+    }
+  };
+
+  const runOnDeviceInference = async () => {
+    if (!selectedImage) return;
+
+    setIsProcessing(true);
+    setProgress('Loading Model...');
+    try {
+      await onnxService.loadModels();
+      setProgress('Processing...');
+      const results = await onnxService.runInference(selectedImage);
+      console.log('📱 On-Device Results:', results);
+      Alert.alert('On-Device Inference', `Success!\nDetected: ${results.raw_inference_stats.keypoints} Keypoints\nModel: ${results.raw_inference_stats.model}\n\n(Note: Using random noise input for deployment check)`);
+
+      // Visualize "fake" results just to show flow works
+      setValidationResults({
+        raw_results: results.detected_instruments,
+        image_dimensions: imageDimensions
+      });
+    } catch (e: any) {
+      console.error(e);
+      Alert.alert('On-Device Error', e.message);
+    } finally {
+      setIsProcessing(false);
+      setProgress('');
     }
   };
 
@@ -612,6 +638,22 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
           >
             <Text style={styles.buttonText}>
               ✅ Validate {(!selectedImage || !trayType || isProcessing) ? '(Disabled)' : ''}
+            </Text>
+          </Pressable>
+
+          {/* ⚡️ ON-DEVICE INFERENCE BUTTON */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.button,
+              { backgroundColor: '#9333EA', marginTop: 12 }, // Purple
+              (!selectedImage) && styles.buttonDisabled,
+              pressed && { opacity: 0.7 }
+            ]}
+            onPress={runOnDeviceInference}
+            disabled={!selectedImage || isProcessing}
+          >
+            <Text style={styles.buttonText}>
+              ⚡️ Run On-Device (ONNX)
             </Text>
           </Pressable>
         </View>
