@@ -58,7 +58,7 @@ export default function TraySelectionScreen() {
   const [levelImageUrls, setLevelImageUrls] = useState<Record<string, string>>({});
   const [loadingImages, setLoadingImages] = useState<Record<string, boolean>>({});
   const [levelImageDimensions, setLevelImageDimensions] = useState<Record<string, { width: number; height: number }>>({});
-  
+
   // AbortController to cancel previous tray loading requests
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -67,7 +67,7 @@ export default function TraySelectionScreen() {
   useEffect(() => {
     let mounted = true;
     let redirectTimeout: NodeJS.Timeout | null = null;
-    
+
     const checkAuth = async () => {
       // IMPORTANT: Wait longer when coming from auth redirect to ensure tokens are stored
       console.log('🔵 [TraySelection] Starting auth check...', {
@@ -76,11 +76,11 @@ export default function TraySelectionScreen() {
         isAuthenticated,
         hasUser: !!user,
       });
-      
+
       // Wait a bit before checking (gives time for tokens to be stored after redirect)
       console.log('⏳ [TraySelection] Waiting 500ms before checking auth (allowing token storage to complete)...');
       await new Promise(resolve => setTimeout(resolve, 500));
-      
+
       // Check if override mode is enabled (bypasses auth check)
       if (overrideMode && selectedClient) {
         console.log('✅ [TraySelection] Override mode enabled, skipping auth check', {
@@ -88,7 +88,7 @@ export default function TraySelectionScreen() {
         });
         return;
       }
-      
+
       // FIRST: Check stored tokens (most reliable source of truth)
       let stored = null;
       try {
@@ -104,25 +104,25 @@ export default function TraySelectionScreen() {
             storedClient: stored?.client,
             storedUserEmail: stored?.user?.email,
           });
-          
+
           if (stored && stored.user && stored.client && stored.tokens && stored.tokens.accessToken) {
             console.log(`✅ [TraySelection] Found tokens on attempt ${attempt}`);
             break;
           }
-          
+
           // Wait a bit before retrying
           if (attempt < 3) {
             await new Promise(resolve => setTimeout(resolve, 200));
           }
         }
-        
+
         if (stored && stored.user && stored.client && stored.tokens && stored.tokens.accessToken) {
           console.log('✅ [TraySelection] Found valid stored tokens!', {
             userEmail: stored.user.email,
             client: stored.client,
             tokenLength: stored.tokens.accessToken.length,
           });
-          
+
           // If we have valid stored tokens, we're authenticated
           // Restore Redux state if needed
           if (!isAuthenticated || !user || selectedClient !== stored.client) {
@@ -131,7 +131,7 @@ export default function TraySelectionScreen() {
             // Small delay to let Redux update
             await new Promise(resolve => setTimeout(resolve, 100));
           }
-          
+
           // We have stored tokens, so we're authenticated - don't redirect
           console.log('✅ [TraySelection] Authentication verified via stored tokens - STAYING ON PAGE');
           return;
@@ -147,11 +147,11 @@ export default function TraySelectionScreen() {
       } catch (error) {
         console.error('🔴 [TraySelection] Error checking stored tokens:', error);
       }
-      
+
       // SECOND: Check Redux state (with a delay to allow state to propagate)
       console.log('🔵 [TraySelection] Checking Redux state...');
       await new Promise(resolve => setTimeout(resolve, 300));
-      
+
       // Re-check stored tokens one more time after delay
       if (!stored || !stored.tokens || !stored.tokens.accessToken) {
         try {
@@ -167,11 +167,11 @@ export default function TraySelectionScreen() {
           console.error('🔴 [TraySelection] Error re-checking stored tokens:', error);
         }
       }
-      
+
       // Final check: if we have Redux auth state OR stored tokens, we're good
       const hasReduxAuth = isAuthenticated && user && selectedClient;
       const hasStoredAuth = stored && stored.user && stored.client && stored.tokens?.accessToken;
-      
+
       if (hasReduxAuth || hasStoredAuth) {
         console.log('✅ [TraySelection] Authentication verified - STAYING ON PAGE', {
           viaRedux: hasReduxAuth,
@@ -181,7 +181,7 @@ export default function TraySelectionScreen() {
         });
         return;
       }
-      
+
       // If we get here, we have neither stored tokens nor Redux auth state
       console.error('🔴 [TraySelection] NOT AUTHENTICATED - Redirecting to client-selection', {
         isAuthenticated,
@@ -195,7 +195,7 @@ export default function TraySelectionScreen() {
           hasAccessToken: !!stored.tokens?.accessToken,
         } : null,
       });
-      
+
       // Only redirect if component is still mounted
       if (mounted) {
         redirectTimeout = setTimeout(() => {
@@ -205,9 +205,9 @@ export default function TraySelectionScreen() {
         }, 100);
       }
     };
-    
+
     checkAuth();
-    
+
     return () => {
       mounted = false;
       if (redirectTimeout) {
@@ -260,11 +260,11 @@ export default function TraySelectionScreen() {
       const fetchMissingImages = async () => {
         const levelKeys = selectedTray.levels ? Object.keys(selectedTray.levels).filter(k => k.match(/^\d+$/)) : [];
         const missingLevels = levelKeys.filter(key => !levelImageUrls[key] && !loadingImages[key]);
-        
+
         if (missingLevels.length > 0) {
           console.log(`🔵 [TraySelection] Fetching ${missingLevels.length} missing image URLs...`);
           const newImageUrls: Record<string, string> = { ...levelImageUrls };
-          
+
           for (const levelKey of missingLevels) {
             try {
               setLoadingImages(prev => ({ ...prev, [levelKey]: true }));
@@ -278,7 +278,7 @@ export default function TraySelectionScreen() {
                   },
                 }
               );
-              
+
               if (response.ok) {
                 const data = await response.json();
                 if (data.url) {
@@ -292,13 +292,13 @@ export default function TraySelectionScreen() {
               setLoadingImages(prev => ({ ...prev, [levelKey]: false }));
             }
           }
-          
+
           if (Object.keys(newImageUrls).length > Object.keys(levelImageUrls).length) {
             setLevelImageUrls(newImageUrls);
           }
         }
       };
-      
+
       fetchMissingImages();
     }
   }, [showLevels, selectedTray?.id, levelImageUrls, loadingImages, selectedClient, isAuthenticated, overrideMode]);
@@ -308,18 +308,18 @@ export default function TraySelectionScreen() {
     if (params.barcode && typeof params.barcode === 'string' && selectedClient && isAuthenticated && !overrideMode) {
       const barcodeValue = params.barcode.trim();
       console.log('📷 [TraySelection] Barcode received:', barcodeValue);
-      
+
       // Set the search term and trigger search
       setLocalSearchTerm(barcodeValue);
       dispatch(setSearchTerm(barcodeValue));
-      
+
       // Search for the tray
       loadTrays(barcodeValue).then(() => {
         // After search completes, try to auto-select the tray if found
         setTimeout(() => {
           // Use filteredTrays from Redux state (updated after search)
           const currentTrays = filteredTrays.length > 0 ? filteredTrays : trays;
-          
+
           // Prioritize exact matches first, then partial matches
           // This ensures we select the correct tray when multiple match
           const barcodeLower = barcodeValue.toLowerCase();
@@ -338,7 +338,7 @@ export default function TraySelectionScreen() {
             // Name contains barcode (last resort)
             return t.name?.toLowerCase().includes(barcodeLower);
           });
-          
+
           if (foundTray && !selectedTray) {
             console.log('✅ [TraySelection] Auto-selecting tray from barcode:', {
               barcode: barcodeValue,
@@ -352,7 +352,7 @@ export default function TraySelectionScreen() {
           }
         }, 500);
       });
-      
+
       // Clear the barcode param to avoid re-triggering
       router.setParams({ barcode: undefined });
     }
@@ -436,10 +436,10 @@ export default function TraySelectionScreen() {
       }
 
       let response: TrayListResponse;
-      
+
       // Get id_token for Lambda/API Gateway authentication (if available)
       const idToken = stored.tokens.idToken;
-      
+
       // Check if request was aborted before making API call
       if (abortController.signal.aborted) {
         console.log('🛑 [TraySelection] Request was aborted before API call');
@@ -449,22 +449,22 @@ export default function TraySelectionScreen() {
       if (searchTermStr && searchTermStr.trim()) {
         // Use search API when search term is provided
         console.log(`🔵 [TraySelection] Searching trays for client: ${selectedClient}, term: ${searchTermStr}`);
-        response = await trayService.searchTrays(selectedClient, searchTermStr.trim(), idToken);
+        response = await trayService.searchTrays(selectedClient, searchTermStr.trim(), idToken, abortController.signal);
       } else {
         // Use list API when no search term
         console.log(`🔵 [TraySelection] Loading trays for client: ${selectedClient}`);
-        response = await trayService.listTrays(selectedClient, idToken);
+        response = await trayService.listTrays(selectedClient, idToken, abortController.signal);
       }
-      
+
       // Check if request was aborted after API call
       if (abortController.signal.aborted) {
         console.log('🛑 [TraySelection] Request was aborted after API call');
         return;
       }
-      
+
       // Limit trays to first 20 to prevent performance issues
       let limitedTrays = (response.trays || []).slice(0, 20);
-      
+
       // If there's a search term, prioritize exact matches
       if (searchTermStr && searchTermStr.trim()) {
         const searchTermLower = searchTermStr.trim().toLowerCase();
@@ -474,24 +474,24 @@ export default function TraySelectionScreen() {
           const bIdLower = b.id.toLowerCase();
           const aNameLower = (a.name || '').toLowerCase();
           const bNameLower = (b.name || '').toLowerCase();
-          
+
           // Exact ID match gets highest priority
           if (aIdLower === searchTermLower && bIdLower !== searchTermLower) return -1;
           if (bIdLower === searchTermLower && aIdLower !== searchTermLower) return 1;
-          
+
           // ID starts with search term gets second priority
           if (aIdLower.startsWith(searchTermLower) && !bIdLower.startsWith(searchTermLower)) return -1;
           if (bIdLower.startsWith(searchTermLower) && !aIdLower.startsWith(searchTermLower)) return 1;
-          
+
           // Name exact match gets third priority
           if (aNameLower === searchTermLower && bNameLower !== searchTermLower) return -1;
           if (bNameLower === searchTermLower && aNameLower !== searchTermLower) return 1;
-          
+
           // Otherwise maintain original order
           return 0;
         });
       }
-      
+
       console.log(`✅ [TraySelection] Trays loaded:`, {
         trayCount: response.trays?.length || 0,
         limitedCount: limitedTrays.length,
@@ -501,7 +501,7 @@ export default function TraySelectionScreen() {
         trayNames: limitedTrays.map(t => t.name),
         sorted: searchTermStr ? 'yes (prioritized)' : 'no',
       });
-      
+
       // Clear selection when new trays are loaded (especially after search)
       // This ensures we don't show levels from a previously selected tray
       if (searchTermStr && searchTermStr.trim()) {
@@ -510,9 +510,9 @@ export default function TraySelectionScreen() {
         setShowLevels(false);
         setShowInstances(false);
       }
-      
+
       dispatch(setTrays(limitedTrays));
-      
+
       // Load instances if provided
       if (response.instances) {
         Object.entries(response.instances).forEach(([trayId, trayInstances]) => {
@@ -532,16 +532,16 @@ export default function TraySelectionScreen() {
         console.log('🛑 [TraySelection] Request was aborted (expected when cancelling previous request)');
         return;
       }
-      
+
       // Check if error is an AbortError
       if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
         console.log('🛑 [TraySelection] Request was aborted (AbortError)');
         return;
       }
-      
+
       const errorMessage = err?.message || 'Failed to load trays';
       const statusCode = err?.status;
-      
+
       console.error('🔴 [TraySelection] Failed to load trays:', {
         error: errorMessage,
         statusCode,
@@ -549,7 +549,7 @@ export default function TraySelectionScreen() {
         searchTerm: searchTermStr || 'none',
         errorDetails: err,
       });
-      
+
       // Provide more detailed error messages
       let detailedMessage = errorMessage;
       if (statusCode === 401) {
@@ -575,7 +575,7 @@ export default function TraySelectionScreen() {
       } else if (statusCode === 0 || errorMessage.includes('network') || errorMessage.includes('fetch')) {
         detailedMessage = 'Cannot connect to backend API. Is the backend running?';
       }
-      
+
       dispatch(setError(detailedMessage));
     } finally {
       dispatch(setLoading(false));
@@ -594,7 +594,7 @@ export default function TraySelectionScreen() {
       levelCount: tray.levels ? (Array.isArray(tray.levels) ? tray.levels.length : Object.keys(tray.levels).filter(k => k.match(/^\d+$/)).length) : 0,
       fullTrayObject: JSON.stringify(tray, null, 2).substring(0, 500), // First 500 chars for debugging
     });
-    
+
     // Double-check: ensure we're selecting the exact tray object that was clicked
     const currentTrays = filteredTrays.length > 0 ? filteredTrays : trays;
     const exactTray = currentTrays.find(t => t.id === tray.id);
@@ -606,7 +606,7 @@ export default function TraySelectionScreen() {
       Alert.alert('Error', `Tray ${tray.id} not found in current list. Please try again.`);
       return;
     }
-    
+
     console.log('✅ [TraySelection] Confirmed tray exists in list, selecting:', exactTray.id);
     console.log('🔵 [TraySelection] Tray levels data:', {
       hasLevels: !!exactTray.levels,
@@ -619,19 +619,19 @@ export default function TraySelectionScreen() {
     // Show levels first (not instances)
     setShowLevels(true);
     setShowInstances(false);
-    
+
     // Load image URLs for levels - use exactTray, not tray
     if (exactTray.levels && selectedClient) {
       const imageUrls: Record<string, string> = {};
       const levelKeys = Object.keys(exactTray.levels).filter(k => k.match(/^\d+$/));
       console.log('🔵 [TraySelection] Found level keys:', levelKeys);
-      
+
       // Fetch image URLs for each level in parallel
       const imagePromises = levelKeys.map(async (levelKey) => {
         try {
           setLoadingImages(prev => ({ ...prev, [levelKey]: true }));
           const token = (await authService.getStoredTokens())?.tokens?.accessToken;
-            const response = await fetch(
+          const response = await fetch(
             `${APP_CONFIG.apiBaseUrl}/api/v2/images/tray/${exactTray.id}/level/${levelKey}?expiration=3600`,
             {
               headers: {
@@ -640,7 +640,7 @@ export default function TraySelectionScreen() {
               },
             }
           );
-          
+
           if (response.ok) {
             const data = await response.json();
             console.log(`✅ [TraySelection] Image URL fetched for level ${levelKey}:`, data.url ? 'Success' : 'No URL');
@@ -659,7 +659,7 @@ export default function TraySelectionScreen() {
           setLoadingImages(prev => ({ ...prev, [levelKey]: false }));
         }
       });
-      
+
       await Promise.all(imagePromises);
       setLevelImageUrls(imageUrls);
     }
@@ -714,15 +714,15 @@ export default function TraySelectionScreen() {
   const performLogout = async () => {
     try {
       console.log('🔵 [TraySelection] Starting logout...');
-      
+
       // Clear tokens from storage
       await authService.logout();
       console.log('✅ [TraySelection] Tokens cleared from storage');
-      
+
       // Clear Redux state
       dispatch(logout());
       console.log('✅ [TraySelection] Redux state cleared');
-      
+
       // Clear sessionStorage (for oauth_client if it exists)
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         sessionStorage.removeItem('oauth_client');
@@ -731,7 +731,7 @@ export default function TraySelectionScreen() {
         sessionStorage.removeItem('oauth_nonce');
         console.log('✅ [TraySelection] SessionStorage cleared');
       }
-      
+
       // Navigate to client selection
       console.log('🔵 [TraySelection] Redirecting to client-selection...');
       // Use push instead of replace on mobile for better navigation
@@ -743,7 +743,7 @@ export default function TraySelectionScreen() {
     } catch (error) {
       console.error('🔴 [TraySelection] Logout error:', error);
       const errorMsg = `Failed to logout: ${error instanceof Error ? error.message : 'Unknown error'}`;
-      
+
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.alert(errorMsg);
       } else {
@@ -772,258 +772,207 @@ export default function TraySelectionScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView 
+      <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollViewContent}
         showsVerticalScrollIndicator={true}
         bounces={Platform.OS !== 'web'}
       >
-      {/* Header with title and logout button */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.title}>
-            {showLevels ? 'Select Level' : showInstances ? 'Select Instance' : 'Select Tray'}
-          </Text>
-          <Text style={styles.subtitle}>
-            {showLevels && selectedTray 
-              ? `${selectedTray.name || selectedTray.id}`
-              : selectedClient 
-              ? `${selectedClient.toUpperCase()} - Spot Check` 
-              : 'Choose a tray to validate'}
-          </Text>
+        {/* Header with title and logout button */}
+        <View style={styles.header}>
+          <View style={styles.headerTitleContainer}>
+            <Text style={styles.title}>
+              {showLevels ? 'Select Level' : showInstances ? 'Select Instance' : 'Select Tray'}
+            </Text>
+            <Text style={styles.subtitle}>
+              {showLevels && selectedTray
+                ? `${selectedTray.name || selectedTray.id}`
+                : selectedClient
+                  ? `${selectedClient.toUpperCase()} - Spot Check`
+                  : 'Choose a tray to validate'}
+            </Text>
+          </View>
+          {!showLevels && !showInstances && (
+            <TouchableOpacity
+              style={styles.logoutButton}
+              onPress={handleLogout}
+            >
+              <Text style={styles.logoutButtonText}>Logout</Text>
+            </TouchableOpacity>
+          )}
         </View>
-        {!showLevels && !showInstances && (
-          <TouchableOpacity
-            style={styles.logoutButton}
-            onPress={handleLogout}
-          >
-            <Text style={styles.logoutButtonText}>Logout</Text>
-          </TouchableOpacity>
+
+        {/* Quick Test with Image Button - Only show when viewing tray list */}
+        {!showInstances && !showLevels && (
+          <View style={[styles.scanButtonContainer, styles.contentPadding]}>
+            <TouchableOpacity
+              style={[styles.scanButton, styles.quickTestButton]}
+              onPress={() => router.push('/spot-check/test-validation')}
+            >
+              <Text style={styles.scanButtonText}>🧪 Quick test with image</Text>
+            </TouchableOpacity>
+          </View>
         )}
-      </View>
 
-      {/* Quick Test with Image Button - Only show when viewing tray list */}
-      {!showInstances && !showLevels && (
-        <View style={[styles.scanButtonContainer, styles.contentPadding]}>
-          <TouchableOpacity
-            style={[styles.scanButton, styles.quickTestButton]}
-            onPress={() => router.push('/spot-check/test-validation')}
-          >
-            <Text style={styles.scanButtonText}>🧪 Quick test with image</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+        {/* Scan Barcode Button - Only show when viewing tray list */}
+        {!showInstances && !showLevels && (
+          <View style={[styles.scanButtonContainer, styles.contentPadding]}>
+            <TouchableOpacity
+              style={styles.scanButton}
+              onPress={() => router.push('/spot-check/barcode-scanner')}
+            >
+              <Text style={styles.scanButtonText}>📷 Scan Barcode</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-      {/* Scan Barcode Button - Only show when viewing tray list */}
-      {!showInstances && !showLevels && (
-        <View style={[styles.scanButtonContainer, styles.contentPadding]}>
-          <TouchableOpacity
-            style={styles.scanButton}
-            onPress={() => router.push('/spot-check/barcode-scanner')}
-          >
-            <Text style={styles.scanButtonText}>📷 Scan Barcode</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+        {/* Test Text - Only show when viewing tray list */}
+        {!showInstances && !showLevels && (
+          <View style={[styles.testContainer, styles.contentPadding]}>
+            <Text style={styles.testText}>Test with: 6541-8-005;6541-8-105</Text>
+          </View>
+        )}
 
-      {/* Test Text - Only show when viewing tray list */}
-      {!showInstances && !showLevels && (
-        <View style={[styles.testContainer, styles.contentPadding]}>
-          <Text style={styles.testText}>Test with: 6541-8-005;6541-8-105</Text>
-        </View>
-      )}
-
-      {/* Search Bar - Only show when viewing tray list */}
-      {!showInstances && !showLevels && (
-        <View style={[styles.searchContainer, styles.contentPadding]}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search trays..."
-            value={localSearchTerm}
-            onChangeText={setLocalSearchTerm}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-        </View>
-      )}
+        {/* Search Bar - Only show when viewing tray list */}
+        {!showInstances && !showLevels && (
+          <View style={[styles.searchContainer, styles.contentPadding]}>
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search trays..."
+              value={localSearchTerm}
+              onChangeText={setLocalSearchTerm}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </View>
+        )}
 
 
-      {/* Selection Summary - Only show when viewing tray list */}
-      {!showInstances && !showLevels && (selectedTray || selectedInstance || selectedLevel !== null) && (
-        <View style={[styles.summaryContainer, styles.contentPadding]}>
-          {selectedTray && (
-            <Text style={styles.summaryText}>
-              Tray: <Text style={styles.summaryBold}>{selectedTray.name}</Text>
-            </Text>
-          )}
-          {selectedInstance && (
-            <Text style={styles.summaryText}>
-              Instance: <Text style={styles.summaryBold}>{selectedInstance.instanceName}</Text>
-            </Text>
-          )}
-          {selectedLevel !== null && (
-            <Text style={styles.summaryText}>
-              Level: <Text style={styles.summaryBold}>{selectedLevel}</Text>
-            </Text>
-          )}
-        </View>
-      )}
-
-      {/* Tray List */}
-      {!showInstances && !showLevels && (
-        <View style={[styles.listContainer, styles.contentPadding]}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Available Trays ({filteredTrays.length})</Text>
-            {isLoading && (
-              <View style={styles.loadingIndicator}>
-                <ActivityIndicator size="large" color="#9333EA" />
-                <Text style={styles.loadingText}>Loading trays...</Text>
-              </View>
+        {/* Selection Summary - Only show when viewing tray list */}
+        {!showInstances && !showLevels && (selectedTray || selectedInstance || selectedLevel !== null) && (
+          <View style={[styles.summaryContainer, styles.contentPadding]}>
+            {selectedTray && (
+              <Text style={styles.summaryText}>
+                Tray: <Text style={styles.summaryBold}>{selectedTray.name}</Text>
+              </Text>
             )}
-            {!isLoading && trays.length > 0 && (
-              <TouchableOpacity
-                style={styles.refreshButton}
-                onPress={() => loadTrays()}
-              >
-                <Text style={styles.refreshButtonText}>↻ Refresh</Text>
-              </TouchableOpacity>
+            {selectedInstance && (
+              <Text style={styles.summaryText}>
+                Instance: <Text style={styles.summaryBold}>{selectedInstance.instanceName}</Text>
+              </Text>
+            )}
+            {selectedLevel !== null && (
+              <Text style={styles.summaryText}>
+                Level: <Text style={styles.summaryBold}>{selectedLevel}</Text>
+              </Text>
             )}
           </View>
-          <FlatList
-            data={filteredTrays}
-            keyExtractor={(item) => item.id}
-            scrollEnabled={false}
-            nestedScrollEnabled={true}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={[
-                  styles.trayItem,
-                  selectedTray?.id === item.id && styles.trayItemSelected,
-                ]}
-                onPress={() => {
-                  console.log('🔵 [TraySelection] Tray item clicked:', {
-                    id: item.id,
-                    name: item.name,
-                    type: item.type,
-                  });
-                  handleTraySelect(item);
-                }}
-              >
-                <View style={styles.trayItemContent}>
-                  <Text style={styles.trayItemName}>{item.name || item.id}</Text>
-                  <Text style={styles.trayItemType}>{item.type || item.id}</Text>
-                  {item.manufacturer && (
-                    <Text style={styles.trayItemManufacturer}>{item.manufacturer}</Text>
-                  )}
-                  <View style={styles.levelsContainer}>
-                    <Text style={styles.levelsLabel}>
-                      {(() => {
-                        if (!item.levels) {
-                          return 'Levels: none';
-                        }
-                        const levelKeys = Object.keys(item.levels).filter(k => k.match(/^\d+$/));
-                        const levelCount = levelKeys.length;
-                        if (levelCount === 0) {
-                          return 'Levels: none';
-                        }
-                        return `Levels: ${levelCount}`;
-                      })()}
-                    </Text>
-                  </View>
+        )}
+
+        {/* Tray List */}
+        {!showInstances && !showLevels && (
+          <View style={[styles.listContainer, styles.contentPadding]}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Available Trays ({filteredTrays.length})</Text>
+              {isLoading && (
+                <View style={styles.loadingIndicator}>
+                  <ActivityIndicator size="large" color="#9333EA" />
+                  <Text style={styles.loadingText}>Loading trays...</Text>
                 </View>
-                <Text style={styles.trayItemArrow}>→</Text>
-              </TouchableOpacity>
-            )}
-            ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                {isLoading ? (
-                  <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color="#9333EA" />
-                    <Text style={styles.loadingText}>Loading trays...</Text>
-                  </View>
-                ) : (
-                  <>
-                    <Text style={styles.emptyText}>
-                      {searchTerm 
-                        ? 'No trays found matching your search' 
-                        : error
-                        ? `Error: ${error}`
-                        : 'No trays available'}
-                    </Text>
-                    {error && (
-                      <TouchableOpacity
-                        style={styles.retryButtonInline}
-                        onPress={loadTrays}
-                      >
-                        <Text style={styles.retryButtonTextInline}>Retry</Text>
-                      </TouchableOpacity>
+              )}
+              {!isLoading && trays.length > 0 && (
+                <TouchableOpacity
+                  style={styles.refreshButton}
+                  onPress={() => loadTrays()}
+                >
+                  <Text style={styles.refreshButtonText}>↻ Refresh</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <FlatList
+              data={filteredTrays}
+              keyExtractor={(item) => item.id}
+              scrollEnabled={false}
+              nestedScrollEnabled={true}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[
+                    styles.trayItem,
+                    selectedTray?.id === item.id && styles.trayItemSelected,
+                  ]}
+                  onPress={() => {
+                    console.log('🔵 [TraySelection] Tray item clicked:', {
+                      id: item.id,
+                      name: item.name,
+                      type: item.type,
+                    });
+                    handleTraySelect(item);
+                  }}
+                >
+                  <View style={styles.trayItemContent}>
+                    <Text style={styles.trayItemName}>{item.name || item.id}</Text>
+                    <Text style={styles.trayItemType}>{item.type || item.id}</Text>
+                    {item.manufacturer && (
+                      <Text style={styles.trayItemManufacturer}>{item.manufacturer}</Text>
                     )}
-                  </>
-                )}
-              </View>
-            }
-          />
-        </View>
-      )}
-
-      {/* Instance Selection */}
-      {showInstances && selectedTray && (
-        <View style={styles.listContainer}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => {
-              setShowInstances(false);
-              dispatch(clearSelection());
-              // Reload trays when going back, preserving search term
-              if (selectedClient && isAuthenticated && !overrideMode) {
-                const searchToUse = localSearchTerm || searchTerm || undefined;
-                loadTrays(searchToUse);
-              }
-            }}
-          >
-            <Text style={styles.backButtonText}>← Back to Trays</Text>
-          </TouchableOpacity>
-          <Text style={styles.sectionTitle}>Select Instance</Text>
-          <FlatList
-            data={instances[selectedTray.id] || []}
-            keyExtractor={(item) => item.id}
-            scrollEnabled={false}
-            nestedScrollEnabled={true}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={[
-                  styles.trayItem,
-                  selectedInstance?.id === item.id && styles.trayItemSelected,
-                ]}
-                onPress={() => handleInstanceSelect(item)}
-              >
-                <View style={styles.trayItemContent}>
-                  <Text style={styles.trayItemName}>{item.instanceName}</Text>
-                  {item.level !== undefined && (
-                    <Text style={styles.trayItemType}>Level: {item.level}</Text>
+                    <View style={styles.levelsContainer}>
+                      <Text style={styles.levelsLabel}>
+                        {(() => {
+                          if (!item.levels) {
+                            return 'Levels: none';
+                          }
+                          const levelKeys = Object.keys(item.levels).filter(k => k.match(/^\d+$/));
+                          const levelCount = levelKeys.length;
+                          if (levelCount === 0) {
+                            return 'Levels: none';
+                          }
+                          return `Levels: ${levelCount}`;
+                        })()}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.trayItemArrow}>→</Text>
+                </TouchableOpacity>
+              )}
+              ListEmptyComponent={
+                <View style={styles.emptyContainer}>
+                  {isLoading ? (
+                    <View style={styles.loadingContainer}>
+                      <ActivityIndicator size="large" color="#9333EA" />
+                      <Text style={styles.loadingText}>Loading trays...</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.emptyText}>
+                        {searchTerm
+                          ? 'No trays found matching your search'
+                          : error
+                            ? `Error: ${error}`
+                            : 'No trays available'}
+                      </Text>
+                      {error && (
+                        <TouchableOpacity
+                          style={styles.retryButtonInline}
+                          onPress={loadTrays}
+                        >
+                          <Text style={styles.retryButtonTextInline}>Retry</Text>
+                        </TouchableOpacity>
+                      )}
+                    </>
                   )}
                 </View>
-                <Text style={styles.trayItemArrow}>→</Text>
-              </TouchableOpacity>
-            )}
-            ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                <Text style={styles.emptyText}>No instances available</Text>
-                <Text style={styles.emptySubtext}>You can continue without selecting an instance</Text>
-              </View>
-            }
-          />
-        </View>
-      )}
+              }
+            />
+          </View>
+        )}
 
-      {/* Level Selection - Cards with Images */}
-      {showLevels && selectedTray && (
-        <View style={styles.listContainer}>
-          <View style={styles.contentPadding}>
+        {/* Instance Selection */}
+        {showInstances && selectedTray && (
+          <View style={styles.listContainer}>
             <TouchableOpacity
               style={styles.backButton}
               onPress={() => {
-                setShowLevels(false);
+                setShowInstances(false);
                 dispatch(clearSelection());
                 // Reload trays when going back, preserving search term
                 if (selectedClient && isAuthenticated && !overrideMode) {
@@ -1034,216 +983,267 @@ export default function TraySelectionScreen() {
             >
               <Text style={styles.backButtonText}>← Back to Trays</Text>
             </TouchableOpacity>
+            <Text style={styles.sectionTitle}>Select Instance</Text>
+            <FlatList
+              data={instances[selectedTray.id] || []}
+              keyExtractor={(item) => item.id}
+              scrollEnabled={false}
+              nestedScrollEnabled={true}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[
+                    styles.trayItem,
+                    selectedInstance?.id === item.id && styles.trayItemSelected,
+                  ]}
+                  onPress={() => handleInstanceSelect(item)}
+                >
+                  <View style={styles.trayItemContent}>
+                    <Text style={styles.trayItemName}>{item.instanceName}</Text>
+                    {item.level !== undefined && (
+                      <Text style={styles.trayItemType}>Level: {item.level}</Text>
+                    )}
+                  </View>
+                  <Text style={styles.trayItemArrow}>→</Text>
+                </TouchableOpacity>
+              )}
+              ListEmptyComponent={
+                <View style={styles.emptyContainer}>
+                  <Text style={styles.emptyText}>No instances available</Text>
+                  <Text style={styles.emptySubtext}>You can continue without selecting an instance</Text>
+                </View>
+              }
+            />
           </View>
-          {(() => {
-            // Debug logging removed to reduce console noise
+        )}
 
-            // Handle different level data structures
-            let levelItems: Array<{ level: number; levelData: any }> = [];
-            
-            if (selectedTray.levels) {
-              if (typeof selectedTray.levels === 'object' && !Array.isArray(selectedTray.levels)) {
-                // Levels is an object with keys like "0", "1", "2"
-                const levelKeys = Object.keys(selectedTray.levels)
-                  .filter(key => key.match(/^\d+$/)) // Only numeric level keys
-                  .sort((a, b) => parseInt(a) - parseInt(b));
-                
-                levelItems = levelKeys.map(key => ({
-                  level: parseInt(key),
-                  levelData: selectedTray.levels![key],
-                }));
-              } else if (Array.isArray(selectedTray.levels)) {
-                // Levels is an array
-                levelItems = selectedTray.levels.map((levelData: any, index: number) => ({
-                  level: index,
-                  levelData: levelData,
+        {/* Level Selection - Cards with Images */}
+        {showLevels && selectedTray && (
+          <View style={styles.listContainer}>
+            <View style={styles.contentPadding}>
+              <TouchableOpacity
+                style={styles.backButton}
+                onPress={() => {
+                  setShowLevels(false);
+                  dispatch(clearSelection());
+                  // Reload trays when going back, preserving search term
+                  if (selectedClient && isAuthenticated && !overrideMode) {
+                    const searchToUse = localSearchTerm || searchTerm || undefined;
+                    loadTrays(searchToUse);
+                  }
+                }}
+              >
+                <Text style={styles.backButtonText}>← Back to Trays</Text>
+              </TouchableOpacity>
+            </View>
+            {(() => {
+              // Debug logging removed to reduce console noise
+
+              // Handle different level data structures
+              let levelItems: Array<{ level: number; levelData: any }> = [];
+
+              if (selectedTray.levels) {
+                if (typeof selectedTray.levels === 'object' && !Array.isArray(selectedTray.levels)) {
+                  // Levels is an object with keys like "0", "1", "2"
+                  const levelKeys = Object.keys(selectedTray.levels)
+                    .filter(key => key.match(/^\d+$/)) // Only numeric level keys
+                    .sort((a, b) => parseInt(a) - parseInt(b));
+
+                  levelItems = levelKeys.map(key => ({
+                    level: parseInt(key),
+                    levelData: selectedTray.levels![key],
+                  }));
+                } else if (Array.isArray(selectedTray.levels)) {
+                  // Levels is an array
+                  levelItems = selectedTray.levels.map((levelData: any, index: number) => ({
+                    level: index,
+                    levelData: levelData,
+                  }));
+                }
+              }
+
+              // If no levels found but we have a reference_path, create at least one level
+              if (levelItems.length === 0 && selectedTray.reference_path) {
+                console.log('⚠️ [TraySelection] No levels found, creating default level from reference_path');
+                levelItems = [{ level: 0, levelData: { reference_path: selectedTray.reference_path } }];
+              }
+
+              // If still no levels, show a default set (0-5) as fallback
+              if (levelItems.length === 0) {
+                console.log('⚠️ [TraySelection] No level data, showing default levels 0-5');
+                levelItems = [0, 1, 2, 3, 4, 5].map(level => ({
+                  level,
+                  levelData: null,
                 }));
               }
-            }
 
-            // If no levels found but we have a reference_path, create at least one level
-            if (levelItems.length === 0 && selectedTray.reference_path) {
-              console.log('⚠️ [TraySelection] No levels found, creating default level from reference_path');
-              levelItems = [{ level: 0, levelData: { reference_path: selectedTray.reference_path } }];
-            }
+              // Reduced logging - only log if there's an issue
+              if (levelItems.length === 0) {
+                console.warn('⚠️ [TraySelection] No level items to render');
+              }
 
-            // If still no levels, show a default set (0-5) as fallback
-            if (levelItems.length === 0) {
-              console.log('⚠️ [TraySelection] No level data, showing default levels 0-5');
-              levelItems = [0, 1, 2, 3, 4, 5].map(level => ({
-                level,
-                levelData: null,
-              }));
-            }
+              return (
+                <View style={styles.levelListContent}>
+                  {levelItems.length === 0 ? (
+                    <View style={styles.emptyContainer}>
+                      <Text style={styles.emptyText}>No levels available for this tray</Text>
+                      <Text style={styles.emptySubtext}>Tray ID: {selectedTray.id}</Text>
+                    </View>
+                  ) : (
+                    levelItems.map((item) => {
+                      // Use pre-fetched image URL if available
+                      let imageUrl: string | undefined = levelImageUrls[item.level.toString()];
 
-            // Reduced logging - only log if there's an issue
-            if (levelItems.length === 0) {
-              console.warn('⚠️ [TraySelection] No level items to render');
-            }
+                      // If not pre-fetched, try to get from level data
+                      if (!imageUrl) {
+                        const levelData = item.levelData;
+                        let imagePath: string | undefined;
 
-            return (
-              <View style={styles.levelListContent}>
-                {levelItems.length === 0 ? (
-                  <View style={styles.emptyContainer}>
-                    <Text style={styles.emptyText}>No levels available for this tray</Text>
-                    <Text style={styles.emptySubtext}>Tray ID: {selectedTray.id}</Text>
-                  </View>
-                ) : (
-                  levelItems.map((item) => {
-                    // Use pre-fetched image URL if available
-                    let imageUrl: string | undefined = levelImageUrls[item.level.toString()];
-                    
-                    // If not pre-fetched, try to get from level data
-                    if (!imageUrl) {
-                      const levelData = item.levelData;
-                      let imagePath: string | undefined;
-                      
-                      if (levelData && typeof levelData === 'object' && levelData !== null) {
-                        imagePath = levelData.reference_path || 
-                                  levelData.reference || 
-                                  levelData.image || 
-                                  levelData.imageUrl;
-                      }
-                      
-                      // Fallback to tray reference_path
-                      if (!imagePath) {
-                        imagePath = selectedTray.reference_path;
-                      }
-                      
-                      // Only use direct URLs, not API endpoints
-                      if (imagePath) {
-                        if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-                          // Already a full URL - use directly
-                          imageUrl = imagePath;
-                        } else if (imagePath.startsWith('s3://') || (imagePath.includes('/') && !imagePath.startsWith('http'))) {
-                          // S3 path or relative path - trigger async fetch
-                          // This will be handled by useEffect below
-                          imageUrl = undefined;
-                        } else {
-                          // Try to use as-is (might be a relative path that works)
-                          imageUrl = imagePath;
+                        if (levelData && typeof levelData === 'object' && levelData !== null) {
+                          imagePath = levelData.reference_path ||
+                            levelData.reference ||
+                            levelData.image ||
+                            levelData.imageUrl;
+                        }
+
+                        // Fallback to tray reference_path
+                        if (!imagePath) {
+                          imagePath = selectedTray.reference_path;
+                        }
+
+                        // Only use direct URLs, not API endpoints
+                        if (imagePath) {
+                          if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+                            // Already a full URL - use directly
+                            imageUrl = imagePath;
+                          } else if (imagePath.startsWith('s3://') || (imagePath.includes('/') && !imagePath.startsWith('http'))) {
+                            // S3 path or relative path - trigger async fetch
+                            // This will be handled by useEffect below
+                            imageUrl = undefined;
+                          } else {
+                            // Try to use as-is (might be a relative path that works)
+                            imageUrl = imagePath;
+                          }
                         }
                       }
-                    }
-                    
-                    // Check if this image is currently loading
-                    const isFetching = loadingImages[item.level.toString()];
-                    
-                    return (
-                      <TouchableOpacity
-                        key={`level-${item.level}`}
-                        style={[
-                          styles.levelCard,
-                          selectedLevel === item.level && styles.levelCardSelected,
-                        ]}
-                        onPress={() => handleLevelSelect(item.level)}
-                        activeOpacity={0.8}
-                      >
-                        {isFetching ? (
-                          <View style={styles.levelCardLoading}>
-                            <ActivityIndicator size="large" color="#9333EA" />
-                            <Text style={styles.levelCardLoadingText}>Loading image...</Text>
-                          </View>
-                        ) : imageUrl ? (
-                          <View style={styles.levelCardImageContainer}>
-                            <Image
-                              source={{ uri: imageUrl }}
-                              style={styles.levelCardImage}
-                              resizeMode="cover"
-                              onError={(error) => {
-                                console.log('⚠️ [TraySelection] Image load error for level', item.level, ':', error.nativeEvent.error);
-                                console.log('⚠️ [TraySelection] Failed image URL:', imageUrl);
-                              }}
-                              onLoad={(e) => {
-                                // Get image dimensions from the event
-                                const source = e.nativeEvent.source || {};
-                                let width = source.width || e.nativeEvent.width;
-                                let height = source.height || e.nativeEvent.height;
-                                
-                                // Fallback: Try to get dimensions from the Image element itself (web)
-                                if ((!width || !height) && Platform.OS === 'web') {
-                                  const target = e.target as HTMLImageElement;
-                                  if (target && target.naturalWidth && target.naturalHeight) {
-                                    width = target.naturalWidth;
-                                    height = target.naturalHeight;
-                                  }
-                                }
-                                
-                                if (width && height) {
-                                  setLevelImageDimensions(prev => ({
-                                    ...prev,
-                                    [item.level.toString()]: { width, height },
-                                  }));
-                                  console.log('✅ [TraySelection] Image loaded successfully for level', item.level, `(${width}x${height})`);
-                                } else {
-                                  // Fallback: Try Image.getSize
-                                  Image.getSize(
-                                    imageUrl,
-                                    (imgWidth, imgHeight) => {
-                                      setLevelImageDimensions(prev => ({
-                                        ...prev,
-                                        [item.level.toString()]: { width: imgWidth, height: imgHeight },
-                                      }));
-                                      // Reduced logging - only log errors
-                                      if (!imgWidth || !imgHeight) {
-                                        console.error('❌ [TraySelection] Failed to get image dimensions for level', item.level);
-                                      }
-                                    },
-                                    (error) => {
-                                      console.warn('⚠️ [TraySelection] Failed to get image size for level', item.level, error);
-                                    }
-                                  );
-                                }
-                              }}
-                            />
-                            {/* Guide Frame Overlay - Always visible when image is loaded */}
-                            {levelImageDimensions[item.level.toString()] && (
-                              <PolygonOverlay
-                                polygons={[]} // No polygons, just show guide frame
-                                imageWidth={levelImageDimensions[item.level.toString()].width}
-                                imageHeight={levelImageDimensions[item.level.toString()].height}
-                                containerStyle={styles.levelCardGuideFrame}
-                                showGuideFrame={true} // Always show guide frame
-                              />
-                            )}
-                          </View>
-                        ) : (
-                          <View style={styles.levelCardPlaceholder}>
-                            <Text style={styles.levelCardPlaceholderText}>Level {item.level}</Text>
-                            <Text style={styles.levelCardPlaceholderSubtext}>No image available</Text>
-                          </View>
-                        )}
-                        <View style={styles.levelCardOverlay}>
-                          <Text
-                            style={[
-                              styles.levelCardText,
-                              selectedLevel === item.level && styles.levelCardTextSelected,
-                            ]}
-                          >
-                            Level {item.level}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })
-                )}
-              </View>
-            );
-          })()}
-        </View>
-      )}
 
-      {/* Validate Button - Only show when level is selected */}
-      {showLevels && selectedTray && selectedLevel !== null && (
-        <View style={[styles.contentPadding, styles.validateButtonContainer]}>
-          <TouchableOpacity
-            style={styles.validateButton}
-            onPress={handleValidate}
-          >
-            <Text style={styles.validateButtonText}>Validate</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+                      // Check if this image is currently loading
+                      const isFetching = loadingImages[item.level.toString()];
+
+                      return (
+                        <TouchableOpacity
+                          key={`level-${item.level}`}
+                          style={[
+                            styles.levelCard,
+                            selectedLevel === item.level && styles.levelCardSelected,
+                          ]}
+                          onPress={() => handleLevelSelect(item.level)}
+                          activeOpacity={0.8}
+                        >
+                          {isFetching ? (
+                            <View style={styles.levelCardLoading}>
+                              <ActivityIndicator size="large" color="#9333EA" />
+                              <Text style={styles.levelCardLoadingText}>Loading image...</Text>
+                            </View>
+                          ) : imageUrl ? (
+                            <View style={styles.levelCardImageContainer}>
+                              <Image
+                                source={{ uri: imageUrl }}
+                                style={styles.levelCardImage}
+                                resizeMode="cover"
+                                onError={(error) => {
+                                  console.log('⚠️ [TraySelection] Image load error for level', item.level, ':', error.nativeEvent.error);
+                                  console.log('⚠️ [TraySelection] Failed image URL:', imageUrl);
+                                }}
+                                onLoad={(e) => {
+                                  // Get image dimensions from the event
+                                  const source = e.nativeEvent.source || {};
+                                  let width = source.width || e.nativeEvent.width;
+                                  let height = source.height || e.nativeEvent.height;
+
+                                  // Fallback: Try to get dimensions from the Image element itself (web)
+                                  if ((!width || !height) && Platform.OS === 'web') {
+                                    const target = e.target as HTMLImageElement;
+                                    if (target && target.naturalWidth && target.naturalHeight) {
+                                      width = target.naturalWidth;
+                                      height = target.naturalHeight;
+                                    }
+                                  }
+
+                                  if (width && height) {
+                                    setLevelImageDimensions(prev => ({
+                                      ...prev,
+                                      [item.level.toString()]: { width, height },
+                                    }));
+                                    console.log('✅ [TraySelection] Image loaded successfully for level', item.level, `(${width}x${height})`);
+                                  } else {
+                                    // Fallback: Try Image.getSize
+                                    Image.getSize(
+                                      imageUrl,
+                                      (imgWidth, imgHeight) => {
+                                        setLevelImageDimensions(prev => ({
+                                          ...prev,
+                                          [item.level.toString()]: { width: imgWidth, height: imgHeight },
+                                        }));
+                                        // Reduced logging - only log errors
+                                        if (!imgWidth || !imgHeight) {
+                                          console.error('❌ [TraySelection] Failed to get image dimensions for level', item.level);
+                                        }
+                                      },
+                                      (error) => {
+                                        console.warn('⚠️ [TraySelection] Failed to get image size for level', item.level, error);
+                                      }
+                                    );
+                                  }
+                                }}
+                              />
+                              {/* Guide Frame Overlay - Always visible when image is loaded */}
+                              {levelImageDimensions[item.level.toString()] && (
+                                <PolygonOverlay
+                                  polygons={[]} // No polygons, just show guide frame
+                                  imageWidth={levelImageDimensions[item.level.toString()].width}
+                                  imageHeight={levelImageDimensions[item.level.toString()].height}
+                                  containerStyle={styles.levelCardGuideFrame}
+                                  showGuideFrame={true} // Always show guide frame
+                                />
+                              )}
+                            </View>
+                          ) : (
+                            <View style={styles.levelCardPlaceholder}>
+                              <Text style={styles.levelCardPlaceholderText}>Level {item.level}</Text>
+                              <Text style={styles.levelCardPlaceholderSubtext}>No image available</Text>
+                            </View>
+                          )}
+                          <View style={styles.levelCardOverlay}>
+                            <Text
+                              style={[
+                                styles.levelCardText,
+                                selectedLevel === item.level && styles.levelCardTextSelected,
+                              ]}
+                            >
+                              Level {item.level}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </View>
+              );
+            })()}
+          </View>
+        )}
+
+        {/* Validate Button - Only show when level is selected */}
+        {showLevels && selectedTray && selectedLevel !== null && (
+          <View style={[styles.contentPadding, styles.validateButtonContainer]}>
+            <TouchableOpacity
+              style={styles.validateButton}
+              onPress={handleValidate}
+            >
+              <Text style={styles.validateButtonText}>Validate</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

@@ -1,12 +1,13 @@
 import React from 'react';
 import { View, StyleSheet, Dimensions } from 'react-native';
-import Svg, { Polygon, G, Rect } from 'react-native-svg';
+import Svg, { Polygon, G, Rect, Text as SvgText } from 'react-native-svg';
 
 export interface PolygonData {
   points: Array<[number, number]>; // Normalized coordinates (0-1)
   color?: string;
   uuid?: string;
   status?: 'detected' | 'missing' | 'empty';
+  label?: string; // Optional label to display (e.g. index or score)
 }
 
 interface PolygonOverlayProps {
@@ -15,6 +16,7 @@ interface PolygonOverlayProps {
   imageHeight: number;
   containerStyle?: any;
   showGuideFrame?: boolean; // Show the guide frame (square of action) for debugging
+  showLabels?: boolean; // Show labels for each polygon
   displayedLayout?: { x: number; y: number; width: number; height: number }; // Actual displayed image position and size
 }
 
@@ -28,6 +30,7 @@ export default function PolygonOverlay({
   imageHeight,
   containerStyle,
   showGuideFrame = false, // Default to false, can be enabled for debugging
+  showLabels = true, // Default to true for better feedback
   displayedLayout, // Optional: actual displayed image layout (for resizeMode="contain")
 }: PolygonOverlayProps) {
   // Always render if showGuideFrame is true, even without polygons
@@ -137,37 +140,29 @@ export default function PolygonOverlay({
     svgStyle = styles.svg;
   }
 
-  // Calculate guide frame dimensions to match the "Camera" screen (4032x3024) logic
-  // The Camera screen uses: x=11%, y=23%, w=78%, h=54% of a 4:3 image.
-  // This results in an aspect ratio of: (0.78 * 4) / (0.54 * 3) = 3.12 / 1.62 ≈ 1.9259
+  // Standard Tray Guide Frame (Fixed Aspect Ratio 1.92)
+  // Ensures the guide frame always looks like a Tray, regardless of image aspect ratio.
   const getGuideFrame = () => {
-    const TARGET_ASPECT_RATIO = 1.9259;
+    const TARGET_ASPECT = 1.9259; // Standard Tray Aspect Ratio
 
-    // We want the frame to cover roughly 78% of the width (like in Camera)
-    // But we must constrain it so it doesn't overflow height-wise on wide screens
-    let width = imageWidth * 0.78;
-    let height = width / TARGET_ASPECT_RATIO;
+    // Attempt to use 85% of image width
+    let width = imageWidth * 0.85;
+    let height = width / TARGET_ASPECT;
 
-    // Check if height aligns with the "54% height" logic of 4:3 roughly
-    // If the image is very wide (16:9), 54% height might be too tall? 
-    // Actually, distinct calculation:
-    // If we strictly enforce aspect ratio 1.9259, and width=78%, let's see.
-    // On 16:9 image (1920x1080):
-    // Width = 1500. Height = 778. (778/1080 = 72% height). This might be too tall/close to edges.
-
-    // Better logic: Fit a 4:3 box inside the current image, then take the relative subset?
-    // User said "copy and paste it". The Camera logic determines the "Perfect" tray position.
-    // Let's ensure it fits safely.
-
-    if (height > imageHeight * 0.60) { // Adjusted threshold to 60% to be safer
-      // If too tall, scale by height
-      height = imageHeight * 0.60;
-      width = height * TARGET_ASPECT_RATIO;
+    // If height is too tall (overlaps vertical margins), constrain by height
+    if (height > imageHeight * 0.75) {
+      height = imageHeight * 0.75;
+      width = height * TARGET_ASPECT;
     }
 
-    // Center it
     const x = (imageWidth - width) / 2;
     const y = (imageHeight - height) / 2;
+
+    console.log('📐 [PolygonOverlay] Guide Frame:', {
+      type: 'Standard (Fixed Aspect 1.92)',
+      x: x.toFixed(1), y: y.toFixed(1),
+      width: width.toFixed(1), height: height.toFixed(1)
+    });
 
     return { x, y, width, height };
   };
@@ -234,16 +229,46 @@ export default function PolygonOverlay({
             const points = convertPolygon(polygon);
             const color = getColor(polygon);
 
+            // Dynamic stroke width for the polygons themselves
+            const polyStrokeWidth = Math.max(2, imageWidth * 0.0015);
+
+            // Calculate centroid for label placement
+            let centerX = 0, centerY = 0;
+            if (polygon.points.length > 0) {
+              polygon.points.forEach(([x, y]) => {
+                centerX += x;
+                centerY += y;
+              });
+              centerX = (centerX / polygon.points.length) * imageWidth;
+              centerY = (centerY / polygon.points.length) * imageHeight;
+            }
+
             return (
-              <Polygon
-                key={`${polygon.uuid || 'poly'}-${index}`}
-                points={points}
-                fill={color}
-                fillOpacity={0.3}
-                stroke={color}
-                strokeWidth={2}
-                strokeOpacity={0.8}
-              />
+              <G key={`${polygon.uuid || 'poly'}-${index}`}>
+                <Polygon
+                  points={points}
+                  fill={color}
+                  fillOpacity={0.4}
+                  stroke={color}
+                  strokeWidth={polyStrokeWidth}
+                  strokeOpacity={1.0}
+                />
+                {(showLabels || polygon.label) && polygon.label && (
+                  <SvgText
+                    x={centerX}
+                    y={centerY}
+                    fill="#FFFFFF"
+                    fontSize={Math.max(12, imageWidth * 0.015)}
+                    fontWeight="bold"
+                    textAnchor="middle"
+                    alignmentBaseline="middle"
+                    stroke="rgba(0,0,0,0.5)"
+                    strokeWidth={1}
+                  >
+                    {polygon.label}
+                  </SvgText>
+                )}
+              </G>
             );
           })}
         </G>

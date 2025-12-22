@@ -22,7 +22,7 @@ export class TrayService {
    * List available trays for a client
    * Endpoint: POST /api/v2/trays
    */
-  async listTrays(client: string, idToken?: string): Promise<TrayListResponse> {
+  async listTrays(client: string, idToken?: string, signal?: AbortSignal): Promise<TrayListResponse> {
     try {
       const requestBody: TrayListRequest = {
         client,
@@ -32,9 +32,13 @@ export class TrayService {
       if (idToken) {
         requestBody.idToken = idToken;
       }
-      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', requestBody);
+      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', requestBody, { signal });
       return response;
-    } catch (error) {
+    } catch (error: any) {
+      if (error.name === 'AbortError' || error.message?.includes('Aborted')) {
+        // Ignore abort errors
+        throw error;
+      }
       console.error('Failed to fetch trays:', error);
       throw error;
     }
@@ -44,7 +48,7 @@ export class TrayService {
    * Search trays by term
    * Endpoint: POST /api/v2/trays
    */
-  async searchTrays(client: string, searchTerm: string, idToken?: string): Promise<TrayListResponse> {
+  async searchTrays(client: string, searchTerm: string, idToken?: string, signal?: AbortSignal): Promise<TrayListResponse> {
     try {
       const requestBody: TrayListRequest = {
         client,
@@ -55,9 +59,13 @@ export class TrayService {
       if (idToken) {
         requestBody.idToken = idToken;
       }
-      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', requestBody);
+      const response = await apiClient.post<TrayListResponse>('/api/v2/trays', requestBody, { signal });
       return response;
-    } catch (error) {
+    } catch (error: any) {
+      if (error.name === 'AbortError' || error.message?.includes('Aborted')) {
+        // Ignore abort errors
+        throw error;
+      }
       console.error('Failed to search trays:', error);
       throw error;
     }
@@ -76,6 +84,28 @@ export class TrayService {
       return response.instances || [];
     } catch (error) {
       console.error('Failed to fetch tray instances:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get polygons for a specific tray level
+   * Endpoint: POST /api/v2/trays/polygons
+   */
+  async getTrayPolygons(client: string, trayType: string, level: string, signal?: AbortSignal): Promise<number[][][]> {
+    try {
+      const response = await apiClient.post<number[][][]>('/api/v2/trays/polygons', {
+        client,
+        tray_type: trayType,
+        level,
+      }, { signal });
+      return response || [];
+    } catch (error: any) {
+      if (error.name === 'AbortError' || error.message?.includes('Aborted')) {
+        // Ignore abort errors
+        throw error;
+      }
+      console.error('Failed to fetch tray polygons:', error);
       throw error;
     }
   }

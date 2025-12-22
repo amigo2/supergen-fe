@@ -1,12 +1,27 @@
-import { InferenceSession, Tensor } from 'onnxruntime-react-native';
+import { Platform } from 'react-native';
 import { Asset } from 'expo-asset';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
+import * as jpeg from 'jpeg-js';
+
+// Conditional loading for native-only module
+let InferenceSession: any = null;
+let Tensor: any = null;
+
+if (Platform.OS !== 'web') {
+    try {
+        const onnx = require('onnxruntime-react-native');
+        InferenceSession = onnx.InferenceSession;
+        Tensor = onnx.Tensor;
+    } catch (e) {
+        console.warn('⚠️ [OnnxService] Native ONNX dependency missing or failed to load');
+    }
+}
 
 // Model Asset URIs (resolved by expo-asset)
 const SUPERPOINT_MODEL_ASSET = require('../../assets/models/superpoint.onnx');
-// const LIGHTGLUE_MODEL_ASSET = require('../../assets/models/superpoint_lightglue.onnx'); // For future use
+const LIGHTGLUE_MODEL_ASSET = require('../../assets/models/superpoint_lightglue.onnx');
 
 interface OnnxConfig {
     inputWidth: number;
@@ -15,142 +30,226 @@ interface OnnxConfig {
 }
 
 const DEFAULT_CONFIG: OnnxConfig = {
-    // SuperPoint typically runs well on resized inputs for mobile (performance trade-off)
-    inputWidth: 640,
-    inputHeight: 480,
-    confidenceThreshold: 0.015,
+    inputWidth: 1024,
+    inputHeight: 768,
+    confidenceThreshold: 0.1,
 };
 
+export interface ExtractedFeatures {
+    keypoints: Float32Array;
+    descriptors: Float32Array;
+    scores: Float32Array;
+    dims: {
+        kpts: number[];
+        desc: number[];
+    };
+}
+
 class OnnxInferenceService {
-    private session: InferenceSession | null = null;
+    private spSession: any = null;
+    private lgSession: any = null;
     private isLoaded: boolean = false;
 
     public async loadModels(): Promise<void> {
+        if (Platform.OS === 'web') {
+            console.warn('⚠️ [OnnxService] On-device inference is not supported on Web');
+            return;
+        }
+
         try {
+            if (this.isLoaded) return;
+            if (!InferenceSession) throw new Error('ONNX InferenceSession not available');
+
             console.log('🔄 [OnnxService] Loading models...');
 
-            // Resolve asset file path
-            const asset = Asset.fromModule(SUPERPOINT_MODEL_ASSET);
-            await asset.downloadAsync(); // Ensure it's available locally
+            // 1. Resolve SuperPoint
+            const spAsset = Asset.fromModule(SUPERPOINT_MODEL_ASSET);
+            await spAsset.downloadAsync();
+            if (!spAsset.localUri) throw new Error('Failed to download SuperPoint asset');
 
-            if (!asset.localUri) {
-                throw new Error('Failed to download model asset');
+            // 2. Resolve LightGlue
+            const lgAsset = Asset.fromModule(LIGHTGLUE_MODEL_ASSET);
+            await lgAsset.downloadAsync();
+            if (!lgAsset.localUri) throw new Error('Failed to download LightGlue asset');
+
+            console.log('✅ [OnnxService] Model assets resolved');
+
+            // 3. Create Sessions
+            this.spSession = await InferenceSession.create(spAsset.localUri);
+            console.log('✅ [OnnxService] SuperPoint loaded');
+
+            this.lgSession = await InferenceSession.create(lgAsset.localUri);
+            console.log('✅ [OnnxService] LightGlue loaded');
+
+            this.isLoaded = true;
+        } catch (error) {
+            console.error('🔴 [OnnxService] Load Models Error:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Defensive helper to ensure data is Float32Array and handle BigInts
+     */
+    private ensureFloat32(data: any, name: string): Float32Array {
+        if (data instanceof Float32Array) {
+            return new Float32Array(data); // Return a fresh copy to be safe with JSI proxies
+        }
+
+        console.log(`ℹ️ [OnnxService] Converting ${name} to Float32Array (Type: ${data?.constructor?.name})`);
+
+        // Explicitly cast each element to Number to handle BigInts (Int64 outputs)
+        const floatData = new Float32Array(data.length);
+        for (let i = 0; i < data.length; i++) {
+            floatData[i] = Number(data[i]);
+        }
+        return floatData;
+    }
+
+    /**
+     * Extracts SuperPoint features from an image
+     */
+    public async extractFeatures(imageUri: string, config: OnnxConfig = DEFAULT_CONFIG): Promise<ExtractedFeatures> {
+        if (!this.spSession) await this.loadModels();
+        if (!this.spSession) throw new Error('SuperPoint session failed');
+
+        // 1. Preprocess
+        const manipResult = await ImageManipulator.manipulateAsync(
+            imageUri,
+            [{ resize: { width: config.inputWidth, height: config.inputHeight } }],
+            { base64: true, format: ImageManipulator.SaveFormat.JPEG }
+        );
+
+        const tensor = await this.imageToFloat32Tensor(manipResult.base64!, manipResult.width, manipResult.height);
+
+        // 2. Run SP
+        const feeds: Record<string, any> = { [this.spSession.inputNames[0]]: tensor };
+        const output = await this.spSession.run(feeds);
+
+        // Core Fix: Convert outputs to Float32Array immediately to prevent BigInt issues downstream
+        const keypointsRaw = output['keypoints'];
+        const scoresRaw = output['scores'];
+        const descriptorsRaw = output['descriptors'];
+
+        return {
+            keypoints: this.ensureFloat32(keypointsRaw.data, 'keypoints'),
+            descriptors: this.ensureFloat32(descriptorsRaw.data, 'descriptors'),
+            scores: this.ensureFloat32(scoresRaw.data, 'scores'),
+            dims: {
+                kpts: Array.from(keypointsRaw.dims),
+                desc: Array.from(descriptorsRaw.dims)
+            }
+        };
+    }
+
+    /**
+     * Matches two sets of features using LightGlue
+     */
+    public async matchFeatures(feat0: ExtractedFeatures, feat1: ExtractedFeatures): Promise<any> {
+        if (!this.lgSession) await this.loadModels();
+        if (!this.lgSession) throw new Error('LightGlue session failed');
+
+        console.log('🔄 [OnnxService] Running LightGlue matching...');
+
+        try {
+            // Data is already guaranteed to be Float32Array by extractFeatures
+            const feeds: Record<string, any> = {
+                'kpts0': new Tensor('float32', feat0.keypoints, feat0.dims.kpts),
+                'desc0': new Tensor('float32', feat0.descriptors, feat0.dims.desc),
+                'kpts1': new Tensor('float32', feat1.keypoints, feat1.dims.kpts),
+                'desc1': new Tensor('float32', feat1.descriptors, feat1.dims.desc)
+            };
+
+            const start = performance.now();
+            const output = await this.lgSession.run(feeds);
+            const end = performance.now();
+
+            console.log(`✅ [OnnxService] Matching complete (${(end - start).toFixed(2)}ms)`);
+
+            const matches0 = output['matches0'];
+            const mscores0 = output['mscores0'];
+
+            // Matches often come back as n (BigInt). We should count them carefully.
+            const matchesData = matches0.data;
+            let matchCount = 0;
+            for (let i = 0; i < matchesData.length; i++) {
+                if (Number(matchesData[i]) > -1) {
+                    matchCount++;
+                }
             }
 
-            console.log('✅ [OnnxService] Model asset resolved:', asset.localUri);
-
-            // Create Inference Session
-            this.session = await InferenceSession.create(asset.localUri);
-            this.isLoaded = true;
-
-            console.log('✅ [OnnxService] SuperPoint model loaded successfully');
-            console.log('ℹ️ [OnnxService] Input Names:', this.session.inputNames);
-            console.log('ℹ️ [OnnxService] Output Names:', this.session.outputNames);
-
+            return {
+                matches: matchesData, // Keep as-is, but use Number() when reading
+                scores: mscores0.data,
+                num_matches: matchCount
+            };
         } catch (error) {
-            console.error('🔴 [OnnxService] Failed to load models:', error);
+            console.error('🔴 [OnnxService] Match Run Error:', error);
             throw error;
         }
     }
 
     public async runInference(imageUri: string, config: OnnxConfig = DEFAULT_CONFIG): Promise<any> {
-        if (!this.session || !this.isLoaded) {
-            // Try to lazy load
-            await this.loadModels();
+        const feats = await this.extractFeatures(imageUri, config);
+
+        let numSlots = 0;
+        if (feats.dims.kpts.length === 3) numSlots = feats.dims.kpts[1];
+        else numSlots = feats.dims.kpts[0];
+
+        const candidates = [];
+        for (let i = 0; i < numSlots; i++) {
+            const score = feats.scores[i];
+            if (score >= config.confidenceThreshold) {
+                const x = feats.keypoints[i * 2];
+                const y = feats.keypoints[i * 2 + 1];
+                candidates.push({ x, y, score, index: i });
+            }
         }
 
-        if (!this.session) throw new Error('Model session not initialized');
+        candidates.sort((a, b) => b.score - a.score);
+        const bestPoints = candidates.slice(0, 50);
 
-        try {
-            console.log(`🔄 [OnnxService] Pre-processing image (target: ${config.inputWidth}x${config.inputHeight})...`);
-
-            // 1. Resize and Grayscale (if supported, else we convert manually)
-            // Expo ImageManipulator doesn't support Grayscale conversion directly clearly, usually just resize.
-            // We'll resize first to minimize pixel loop time.
-            const manipResult = await ImageManipulator.manipulateAsync(
-                imageUri,
-                [{ resize: { width: config.inputWidth, height: config.inputHeight } }],
-                { base64: true, format: ImageManipulator.SaveFormat.PNG }
-            );
-
-            if (!manipResult.base64) throw new Error('Failed to get image base64');
-
-            // 2. Convert Base64 -> Float32 Tensor (Grayscale)
-            const tensor = await this.imageToFloat32Tensor(
-                manipResult.base64,
-                manipResult.width,
-                manipResult.height
-            );
-
-            // 3. Run Inference
-            console.log('🔄 [OnnxService] Running inference...');
-            const feeds: Record<string, Tensor> = {};
-            // SuperPoint usually expects input name 'image'
-            const inputName = this.session.inputNames[0] || 'image';
-            feeds[inputName] = tensor;
-
-            const output = await this.session.run(feeds);
-
-            console.log('✅ [OnnxService] Inference complete');
-
-            // 4. Parse Results
-            // SuperPoint outputs: 'keypoints', 'scores', 'descriptors' typically
-            const keypoints = output['keypoints'] || output[this.session.outputNames[0]];
-            const scores = output['scores'] || output[this.session.outputNames[1]];
-
-            // Just basic stats for now to prove it verified
-            const numKeypoints = keypoints.dims[0];
-
-            console.log(`✅ [OnnxService] Detected ${numKeypoints} keypoints`);
-
+        const detectedInstruments = bestPoints.map(kp => {
+            const normX = kp.x / config.inputWidth;
+            const normY = kp.y / config.inputHeight;
             return {
-                detected_instruments: Array.from({ length: numKeypoints }).map((_, i) => ({
-                    // Mocking structure for validation verification parity
-                    uuid: `kp-${i}`,
-                    setting: { fitted: true },
-                    // Providing a valid dummy polygon (small square) to prevent UI crash
-                    normalised_polygon: [
-                        [0.4, 0.4],
-                        [0.6, 0.4],
-                        [0.6, 0.6],
-                        [0.4, 0.6]
-                    ]
-                })),
-                raw_inference_stats: {
-                    keypoints: numKeypoints,
-                    model: 'SuperPoint (On-Device)',
-                    input_shape: tensor.dims
-                }
+                uuid: `kp-${kp.index}`,
+                setting: { fitted: true },
+                normalised_polygon: [
+                    [normX - 0.005, normY - 0.005],
+                    [normX + 0.005, normY - 0.005],
+                    [normX + 0.005, normY + 0.005],
+                    [normX - 0.005, normY + 0.005]
+                ]
             };
+        });
 
-        } catch (error) {
-            console.error('🔴 [OnnxService] Inference Error:', error);
-            throw error;
-        }
+        return {
+            detected_instruments: detectedInstruments,
+            raw_inference_stats: {
+                keypoints: candidates.length,
+                model: 'SuperPoint (On-Device)',
+                inference_time: 'N/A'
+            }
+        };
     }
 
-    // Helper: Convert Base64 PNG to Float32Array (Grayscale normalized 0-1)
-    // NOTE: This is CPU intensive in JS. Optimized approach would use a native module.
-    // For prototype/demo, this is acceptable for smaller images (VGA).
-    private async imageToFloat32Tensor(base64: string, width: number, height: number): Promise<Tensor> {
-        // Decode base64 to raw buffer
+    private async imageToFloat32Tensor(base64: string, width: number, height: number): Promise<any> {
         const buffer = decode(base64);
-        // Note: Buffer to Uint8Array/Pixels is missing here (would require pure JS PNG decoder or native module)
+        const rawImageData = jpeg.decode(buffer, { useTArray: true });
+        const float32Data = new Float32Array(width * height);
+        const { data } = rawImageData;
 
-        // WORKAROUND for Pixel Access without Native Module:
-        // We actually CANNOT easily get raw pixels in standard Expo without `expo-gl`.
-        // Since this is a "Deployment Test", maybe we test that the MODEL LOADS first?
-        // Generatable Dummy Tensor is safer for Step 1.
-
-        console.warn('⚠️ [OnnxService] Pixel decoding in pure JS is not implemented efficiently yet. Using random noise tensor for DEPLOYMENT CHECK.');
-
-        const data = new Float32Array(1 * 1 * height * width);
-        // Fill with random noise to simulate image data and verify model runs
-        for (let i = 0; i < data.length; i++) {
-            data[i] = Math.random();
+        for (let i = 0; i < width * height; i++) {
+            const offset = i * 4;
+            const r = data[offset];
+            const g = data[offset + 1];
+            const b = data[offset + 2];
+            const gray = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+            float32Data[i] = gray;
         }
 
-        return new Tensor('float32', data, [1, 1, height, width]);
+        return new Tensor('float32', float32Data, [1, 1, height, width]);
     }
 }
 

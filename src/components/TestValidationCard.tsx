@@ -21,8 +21,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import Svg, { Polygon, Path, Text as SvgText, TSpan, Rect, G } from 'react-native-svg';
 import { validationService } from '../services/validationService';
 import { authService } from '../services/authService';
-import { onnxService } from '../services/OnnxInferenceService';
+import { onnxService, ExtractedFeatures } from '../services/OnnxInferenceService';
+import { HomographyEstimator, Point } from '../utils/HomographyEstimator';
 import { APP_CONFIG } from '../utils/config';
+import { trayService } from '../services/trayService';
 import PolygonOverlay from './PolygonOverlay';
 
 interface TestValidationCardProps {
@@ -40,6 +42,33 @@ const TEST_RESOLUTIONS = [
   { label: '1600×1200 (1.9MP - Test Lower)', value: '1600x1200', width: 1600, height: 1200 },
 ];
 
+interface ValidationResultItem {
+  slot_index: number;
+  setting?: {
+    empty?: boolean;
+    fitted?: boolean;
+    empty_box?: boolean;
+  };
+  confidence?: number;
+  low_confidence?: boolean;
+  uncertain?: boolean;
+  sim_ratio?: number;
+  base_sim?: number;
+  threshold?: number;
+  feature_type?: string;
+  px_sim?: number;
+  feat_sim?: number;
+  uuid?: string;
+  normalised_polygon?: [number, number][];
+}
+
+interface ValidationResults {
+  detected_instruments?: any[];
+  missing_instruments?: any[];
+  raw_results?: ValidationResultItem[];
+  image_dimensions?: { width: number; height: number } | null;
+}
+
 export default function TestValidationCard({ selectedClient }: TestValidationCardProps) {
   const [trayType, setTrayType] = useState('6541-8-005;6541-8-105');
   const [level, setLevel] = useState('1');
@@ -47,7 +76,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState('');
-  const [validationResults, setValidationResults] = useState<any>(null);
+  const [validationResults, setValidationResults] = useState<ValidationResults | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
   const [containerDimensions, setContainerDimensions] = useState<{ width: number; height: number } | null>(null);
@@ -55,10 +84,22 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [hoveredPolygonIndex, setHoveredPolygonIndex] = useState<number | null>(null);
   const [testResolution, setTestResolution] = useState<string>('original');
   const [actualTestResolution, setActualTestResolution] = useState<{ width: number; height: number } | null>(null);
+  const [showRawResults, setShowRawResults] = useState(false);
+  const [bunkerMode, setBunkerMode] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncedTemplate, setSyncedTemplate] = useState<{
+    imageUri: string | null;
+    polygons: number[][][] | null;
+    trayType: string | null;
+    level: string | null;
+  }>({ imageUri: null, polygons: null, trayType: null, level: null });
 
   // Zoom Modal State
   const [isZoomed, setIsZoomed] = useState(false);
   const [zoomLayout, setZoomLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+
+  // Match Parity State (Phase 3)
+  const [referenceFeatures, setReferenceFeatures] = useState<any>(null);
 
   const imageRef = React.useRef<any>(null);
   const router = useRouter();
@@ -261,20 +302,28 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
           let manipulated;
           let actualWidth, actualHeight;
 
-          if (isLocal) {
-            if (targetResolution && targetResolution.width > 0) {
-              manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: targetResolution.width } }], { format: ImageManipulator.SaveFormat.PNG });
-            } else {
-              const info = await ImageManipulator.manipulateAsync(uri, [], { format: ImageManipulator.SaveFormat.PNG });
-              manipulated = { uri, width: info.width, height: info.height };
-            }
+          // Force a maximum resolution even for local to avoid OOM
+          const MAX_MOBILE_RES = 3024;
+
+          if (targetResolution && targetResolution.width > 0) {
+            console.log(`✅ [TestValidationCard] Resizing (Native) to target: ${targetResolution.width}`);
+            manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: targetResolution.width } }], { format: ImageManipulator.SaveFormat.JPEG, compress: 1.0 });
           } else {
-            manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 3024 } }], { format: ImageManipulator.SaveFormat.JPEG, compress: 0.85 });
+            // Check original size
+            const info = await ImageManipulator.manipulateAsync(uri, [], { format: ImageManipulator.SaveFormat.JPEG, compress: 1.0 });
+            if (info.width > MAX_MOBILE_RES) {
+              console.log(`⚠️ [TestValidationCard] Original image too large (${info.width}px), capping at ${MAX_MOBILE_RES}px for stability`);
+              manipulated = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: MAX_MOBILE_RES } }], { format: ImageManipulator.SaveFormat.JPEG, compress: 0.95 });
+            } else {
+              manipulated = info;
+            }
           }
 
           actualWidth = manipulated.width;
           actualHeight = manipulated.height;
+          console.log(`✅ [TestValidationCard] Image ready: ${actualWidth}x${actualHeight}. Reading bits...`);
           const base64 = await FileSystem.readAsStringAsync(manipulated.uri, { encoding: 'base64' });
+          console.log(`✅ [TestValidationCard] Base64 created (Length: ${Math.round(base64.length / 1024)} KB)`);
           return { base64, actualResolution: { width: actualWidth, height: actualHeight } };
         } catch (error) {
           console.warn('⚠️ [TestValidationCard] Native ImageManipulator failed:', error);
@@ -354,6 +403,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
       setValidationResults(response.validation_results);
       setProgress('10:10');
+      setIsProcessing(false);
+      isValidationRunningRef.current = false;
     } catch (error: any) {
       console.error('🔴 [TestValidationCard] Validation error:', error);
 
@@ -405,13 +456,15 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       await onnxService.loadModels();
       setProgress('Processing...');
       const results = await onnxService.runInference(selectedImage);
-      console.log('📱 On-Device Results:', results);
-      Alert.alert('On-Device Inference', `Success!\nDetected: ${results.raw_inference_stats.keypoints} Keypoints\nModel: ${results.raw_inference_stats.model}\n\n(Note: Using random noise input for deployment check)`);
+      console.log('📱 On-Device Inference Summary:', {
+        detected_count: results.detected_instruments?.length,
+        stats: results.raw_inference_stats
+      });
 
-      // Visualize "fake" results just to show flow works
+      // Visualize raw results (keypoints as boxes) - User liked this "champion" view
       setValidationResults({
         raw_results: results.detected_instruments,
-        image_dimensions: imageDimensions
+        image_dimensions: { width: 1024, height: 768 } // SuperPoint grid size
       });
     } catch (e: any) {
       console.error(e);
@@ -422,549 +475,939 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     }
   };
 
-  // REMOVED: Excessive render logging - was causing too much noise
+  const onSyncTemplate = async () => {
+    if (!trayType || !level) {
+      Alert.alert('Error', 'Please enter Tray Type and select a Level.');
+      return;
+    }
 
-  return (
-    <View style={styles.card}>
-      <View style={styles.cardHeader}>
-        <Text style={styles.cardTitle}>🧪 Test Validation</Text>
+    setIsSyncing(true);
+    setProgress('Syncing...');
+    try {
+      const stored = await authService.getStoredTokens();
+      const currentClient = selectedClient || 'mayo'; // Fallback
+
+      console.log('🔄 [Bunker] Syncing polygons...');
+      const polygons = await trayService.getTrayPolygons(currentClient, trayType, level);
+
+      // We also need the reference image for this tray/level
+      console.log('🔄 [Bunker] Fetching tray details...');
+      const searchRes = await trayService.searchTrays(currentClient, trayType);
+      const tray = searchRes.trays.find(t => t.id === trayType || t.type === trayType);
+
+      if (!tray) {
+        throw new Error(`Tray ${trayType} not found in official catalog.`);
+      }
+
+      // Try to find reference path for this level
+      let refPath = tray.reference_path;
+      if (tray.levels && tray.levels[level]) {
+        refPath = tray.levels[level].reference_path || tray.levels[level].reference || refPath;
+      }
+
+      if (!refPath) {
+        console.warn(`⚠️ [Bunker] No reference path in metadata for ${trayType} L${level}. Attempting backend download anyway (relying on local fallback)...`);
+      }
+
+      // Convert S3 path or relative path to a full URL if needed
+      // Assuming refPath is either a full URL or a relative path from a base URL
+      // 2. DOWNLOAD REFERENCE IMAGE
+      // The backend has a dedicated endpoint that returns a pre-signed S3 URL:
+      // GET /api/v2/images/tray/{tray_type}/level/{level}
+
+      const imageInfoUrl = `${APP_CONFIG.apiBaseUrl}/api/v2/images/tray/${encodeURIComponent(trayType || '6541-8-005')}/level/${level}`;
+      console.log('🔄 [Bunker] Fetching presigned image URL from:', imageInfoUrl);
+
+      // Fetch the presigned URL from the backend
+      const urlResponse = await fetch(imageInfoUrl, {
+        headers: {
+          Authorization: `Bearer ${stored?.tokens?.accessToken}`,
+          'Content-Type': 'application/json'
+        }
+      });
+
+      if (!urlResponse.ok) {
+        throw new Error(`Failed to get image URL: ${urlResponse.status} ${urlResponse.statusText}`);
+      }
+
+      let signedS3Url = '';
+      let downloadHeaders = {};
+
+      const contentType = urlResponse.headers.get('content-type');
+      if (contentType && contentType.includes('image')) {
+        // LOCAL FALLBACK CASE: The backend returned the image directly (FileResponse)
+        // So the "Info URL" IS the download URL.
+        console.log('🔄 [Bunker] Backend returned direct image (Local Mode)');
+        signedS3Url = imageInfoUrl;
+        // We MUST pass auth headers because this is hitting our protected backend
+        downloadHeaders = {
+          Authorization: `Bearer ${stored?.tokens?.accessToken}`
+        };
+      } else {
+        // STANDARD S3 CASE: The backend returned a JSON wrapper with the S3 URL
+        const urlData = await urlResponse.json();
+        signedS3Url = urlData.url;
+        // S3 Signed URLs usually embed auth in query params; adding Auth header might break it or be ignored.
+        // Best to leave headers empty for S3 unless we know otherwise.
+      }
+
+      if (!signedS3Url) {
+        throw new Error('Backend returned no image URL');
+      }
+
+      console.log('🔄 [Bunker] Downloading content from:', signedS3Url);
+
+      const localImageUri = `${FileSystem.documentDirectory}synced_${trayType}_L${level}.jpg`;
+      const localPolygonsUri = `${FileSystem.documentDirectory}synced_${trayType}_L${level}.json`;
+
+      // Download the actual image
+      // Note: downloadAsync takes options as 3rd arg
+      await FileSystem.downloadAsync(signedS3Url, localImageUri, {
+        headers: downloadHeaders
+      });
+
+      await FileSystem.writeAsStringAsync(localPolygonsUri, JSON.stringify(polygons));
+
+      setSyncedTemplate({
+        imageUri: localImageUri,
+        polygons: polygons,
+        trayType: trayType,
+        level: level
+      });
+
+      // Automatically register the synced features
+      console.log('🔄 [Bunker] Extracting features from official reference image...');
+      await onnxService.loadModels();
+      const feats = await onnxService.extractFeatures(localImageUri);
+      setReferenceFeatures(feats);
+
+      Alert.alert('✅ Synced', `Official template for ${trayType} L${level} is now available offline.\nPolygons: ${polygons.length}\nImage: Synced\nFeatures: ${feats.scores.length} extracted`);
+    } catch (e: any) {
+      console.log('🛑 [Bunker] Sync Error Details:', { name: e.name, message: e.message });
+
+      // If it's an AbortError, normally we return. 
+      // BUT if we are in DEV mode, it might be a network weirdness masquerading as Abort.
+      // So only return if it's NOT a dev usage scenario where we want to try catching it.
+      const isAbort = e.name === 'AbortError' || e.message?.includes('Aborted');
+
+      if (isAbort && !__DEV__) {
+        console.log('🛑 [Bunker] Sync request aborted (User cancelled)');
+        return;
+      }
+
+      // MOCK SYNC FALLBACK (If real sync fails, e.g., in dev environment with bad networking)
+      // Only do this if we are in DEV mode
+      const isNetworkError = e.message?.includes('Network request failed') || e.message?.includes('network') || e.message?.includes('connect');
+
+      console.error('🔴 [Bunker] Sync failed:', e);
+      Alert.alert('Sync Error', e.message);
+    } finally {
+      setIsSyncing(false);
+      setProgress('');
+    }
+  };
+
+  const onRegisterReference = async () => {
+    if (!selectedImage) return;
+
+    setIsProcessing(true);
+    setProgress('Loading SP...');
+    try {
+      await onnxService.loadModels();
+      setProgress('Extracting Features...');
+      const feats = await onnxService.extractFeatures(selectedImage);
+      setReferenceFeatures(feats);
+      Alert.alert('✅ Registered', `Found ${feats.scores.length} candidate features in reference.`);
+    } catch (e: any) {
+      console.error(e);
+      Alert.alert('Registration Error', e.message);
+    } finally {
+      setIsProcessing(false);
+      setProgress('');
+    }
+  };
+
+  const onMatchOnDevice = async () => {
+    if (!selectedImage || !referenceFeatures) {
+      Alert.alert('Missing Info', 'Please sync a template or register a reference image first.');
+      return;
+    }
+
+    setIsProcessing(true);
+    setProgress('Extracting Query...');
+    try {
+      const queryFeats = await onnxService.extractFeatures(selectedImage);
+      setProgress('Matching...');
+      const results = await onnxService.matchFeatures(referenceFeatures, queryFeats);
+
+      const matchesData = results.matches;
+      const scoresData = results.scores;
+
+      console.log('📱 Local Matching Summary:', {
+        num_matches: results.num_matches,
+        matches_length: matchesData?.length,
+        scores_length: scoresData?.length,
+      });
+      const validationItems: any[] = [];
+
+      const config = { inputWidth: 1024, inputHeight: 768 };
+
+      // CRITICAL: Always use 1024x768 for normalized coordinates to match inference grid
+      const overlayDimensions = { width: config.inputWidth, height: config.inputHeight };
+
+      // --- HOMOGRAPHY ESTIMATION (The "Holy Grail" Feature) ---
+      let displayPolygons = syncedTemplate?.polygons || [];
+      let homographyApplied = false;
+
+      if (bunkerMode && syncedTemplate?.polygons && matchesData) {
+        try {
+          const srcPts: Point[] = [];
+          const dstPts: Point[] = [];
+
+          for (let i = 0; i < matchesData.length; i++) {
+            const j = Number(matchesData[i]);
+            if (j > -1 && scoresData[i] > 0.1) { // Threshold > 0.1 for more candidates
+              srcPts.push({
+                x: referenceFeatures.keypoints[i * 2] / config.inputWidth,
+                y: referenceFeatures.keypoints[i * 2 + 1] / config.inputHeight
+              });
+              dstPts.push({
+                x: queryFeats.keypoints[j * 2] / config.inputWidth,
+                y: queryFeats.keypoints[j * 2 + 1] / config.inputHeight
+              });
+            }
+          }
+
+          if (srcPts.length >= 8) {
+            console.log(`📐 [Homography] Estimating with ${srcPts.length} correspondences...`);
+            // Increase RANSAC iterations for robustness on mobile
+            const { H } = HomographyEstimator.findHomography(srcPts, dstPts, 0.02, 1000);
+            if (H) {
+              // Sanity check: If the warping results in extreme coordinates, it might be "liquefied"
+              // check if corner (0,0) maps to something reasonable
+              const testPt = HomographyEstimator.warpPoint(H, { x: 0, y: 0 });
+              if (Math.abs(testPt.x) > 5 || Math.abs(testPt.y) > 5) {
+                console.warn('⚠️ [Homography] Rejecting unstable matrix (liquefaction detected)');
+              } else {
+                console.log('✅ [Homography] Success! Warping polygons to perspective...');
+                displayPolygons = HomographyEstimator.warpPolygons(H, syncedTemplate.polygons);
+                homographyApplied = true;
+              }
+            } else {
+              console.warn('⚠️ [Homography] Estimation failed (could not find consistent model)');
+            }
+          } else {
+            console.log(`ℹ️ [Homography] Skipped: Not enough strong matches (${srcPts.length}/8 required)`);
+          }
+        } catch (err) {
+          console.error('🔴 [Homography] Runtime Error:', err);
+        }
+      }
+
+      // If we have official polygons from a synced template, use them for status calculation
+      if (bunkerMode && syncedTemplate.polygons && syncedTemplate.polygons.length > 0) {
+        console.log('📦 [Bunker] Using official polygons for status calculation');
+
+        const BE_THRESHOLD = 0.04;
+
+        syncedTemplate.polygons.forEach((poly, idx) => {
+          let scoreSum = 0;
+          let matchCount = 0;
+
+          // Find all matches that fall within this polygon
+          matchesData.forEach((matchIdx: any, refIdx: number) => {
+            const queryIdx = Number(matchIdx);
+            if (queryIdx === -1) return;
+
+            const rX = referenceFeatures.keypoints[refIdx * 2] / config.inputWidth;
+            const rY = referenceFeatures.keypoints[refIdx * 2 + 1] / config.inputHeight;
+
+            let minX = 1, minY = 1, maxX = 0, maxY = 0;
+            poly.forEach(p => {
+              minX = Math.min(minX, p[0]);
+              minY = Math.min(minY, p[1]);
+              maxX = Math.max(maxX, p[0]);
+              maxY = Math.max(maxY, p[1]);
+            });
+
+            if (rX >= minX && rX <= maxX && rY >= minY && rY <= maxY) {
+              scoreSum += scoresData[refIdx];
+              matchCount++;
+            }
+          });
+
+          // Calculate REAL similarity using Backend logic: FEATURE DENSITY
+          // 10 matches inside the polygon = 100% similarity
+          const featureScore = Math.min(1.0, matchCount / 10.0);
+
+          // Hybrid score: if we have features, use them. If not, fallback to a small baseline.
+          const slotSim = matchCount > 0 ? featureScore : 0.05;
+          const isFitted = slotSim >= BE_THRESHOLD && matchCount >= 1;
+
+          // VISUALIZATION: Use WARPED polygon (Perspective Space)
+          validationItems.push({
+            slot_index: idx,
+            uuid: `official-${idx}`,
+            setting: isFitted ? { fitted: true } : { empty: true },
+            confidence: slotSim,
+            sim: slotSim,
+            threshold: BE_THRESHOLD,
+            sim_ratio: slotSim / BE_THRESHOLD,
+            low_confidence: slotSim < 0.1,
+            normalised_polygon: displayPolygons[idx] || poly,
+            label: `${idx} (${Math.round(slotSim * 100)}%)`
+          });
+        });
+
+      } else {
+        // RAW Matching Visualization
+        for (let i = 0; i < matchesData.length; i++) {
+          const j = Number(matchesData[i]);
+          if (j > -1) {
+            const score = scoresData[i];
+            if (score > 0.1) {
+              const qX = queryFeats.keypoints[j * 2];
+              const qY = queryFeats.keypoints[j * 2 + 1];
+
+              const normX = qX / config.inputWidth;
+              const normY = qY / config.inputHeight;
+
+              validationItems.push({
+                uuid: `match-${i}-${j}`,
+                setting: { fitted: true },
+                confidence: score,
+                normalised_polygon: [
+                  [normX - 0.006, normY - 0.006],
+                  [normX + 0.006, normY - 0.006],
+                  [normX + 0.006, normY + 0.006],
+                  [normX - 0.006, normY + 0.006]
+                ]
+              });
+            }
+          }
+        }
+      }
+
+      setValidationResults({
+        raw_results: validationItems,
+        image_dimensions: overlayDimensions
+      });
+
+      if (bunkerMode && syncedTemplate.polygons) {
+        const fittedCount = validationItems.filter(v => v.setting.fitted).length;
+        Alert.alert('🎯 Validation Complete', `Bunker Mode Result:\n${fittedCount} / ${validationItems.length} Instruments Fitted.`);
+      } else {
+        Alert.alert('🔥 Match Success!', `Visualized ${validationItems.length} valid links on screen.`);
+      }
+    } catch (e: any) {
+      console.error(e);
+      Alert.alert('Matching Error', e.message);
+    } finally {
+      setIsProcessing(false);
+      setProgress('');
+    }
+  };
+
+  // Sub-renderers for cleaner structure
+  const renderHeader = () => (
+    <View style={styles.cardHeader}>
+      <Text style={styles.cardTitle}>🧪 Test Validation</Text>
+    </View>
+  );
+
+  const renderForm = () => (
+    <>
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>Tray Type:</Text>
+        <TextInput
+          style={styles.input}
+          value={trayType}
+          onChangeText={setTrayType}
+          placeholder="e.g., 6541-8-005;6541-8-105"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
       </View>
 
-      {/* Remove ScrollView - let parent page handle scrolling */}
-      <View style={styles.cardBody}>
-        {/* Pre-filled Tray Type Field */}
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Tray Type:</Text>
-          <TextInput
-            style={styles.input}
-            value={trayType}
-            onChangeText={setTrayType}
-            placeholder="e.g., 6541-8-005;6541-8-105"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-        </View>
-
-        {/* Level Selector */}
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Level:</Text>
-          <View style={styles.levelButtons}>
-            {[0, 1, 2].map((lvl) => (
-              <TouchableOpacity
-                key={lvl}
+      {/* Level Selector */}
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>Level:</Text>
+        <View style={styles.levelButtons}>
+          {[0, 1, 2].map((lvl) => (
+            <TouchableOpacity
+              key={lvl}
+              style={[
+                styles.levelButton,
+                level === lvl.toString() && styles.levelButtonSelected,
+              ]}
+              onPress={() => setLevel(lvl.toString())}
+            >
+              <Text
                 style={[
-                  styles.levelButton,
-                  level === lvl.toString() && styles.levelButtonSelected,
+                  styles.levelButtonText,
+                  level === lvl.toString() && styles.levelButtonTextSelected,
                 ]}
-                onPress={() => setLevel(lvl.toString())}
               >
-                <Text
-                  style={[
-                    styles.levelButtonText,
-                    level === lvl.toString() && styles.levelButtonTextSelected,
-                  ]}
-                >
-                  Level {lvl}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* Image Upload */}
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Test Image:</Text>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <TouchableOpacity
-              style={[styles.imagePickerButton, { flex: 1 }]}
-              onPress={pickImage}
-            >
-              <Text style={styles.imagePickerButtonText}>
-                📁 Gallery
+                Level {lvl}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.imagePickerButton, { flex: 1, backgroundColor: '#0D9488' }]}
-              onPress={takePhoto}
-            >
-              <Text style={styles.imagePickerButtonText}>
-                📸 Camera
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {imageUri && (
-            <View style={styles.imagePreview}>
-              <Pressable
-                onPress={handleImagePress}
-                style={styles.imageContainer}
-                onLayout={(e) => {
-                  // Get container dimensions
-                  const { width, height } = e.nativeEvent.layout;
-                  if (width && height) {
-                    setContainerDimensions({ width, height });
-                    if (imageDimensions) {
-                      calculateDisplayedLayout(width, height, imageDimensions.width, imageDimensions.height);
-                    }
-                  }
-                }}
-              >
-                <Image
-                  ref={imageRef}
-                  source={{ uri: imageUri }}
-                  style={styles.previewImage}
-                  onLoad={(e) => {
-                    // Get image dimensions from the event
-                    // React Native: dimensions are in nativeEvent.source
-                    // Web: dimensions might be in nativeEvent.source or we need to get from Image element
-                    const source = (e.nativeEvent as any).source || {};
-                    let width = source.width || (e.nativeEvent as any).width;
-                    let height = source.height || (e.nativeEvent as any).height;
-
-                    // Fallback: Try to get dimensions from the Image element itself (web)
-                    if ((!width || !height) && Platform.OS === 'web') {
-                      // For web, try to get from the ref or event target
-                      if (imageRef.current) {
-                        const img = imageRef.current as any;
-                        if (img?.naturalWidth && img?.naturalHeight) {
-                          width = img.naturalWidth;
-                          height = img.naturalHeight;
-                        } else if (img?.clientWidth && img?.clientHeight) {
-                          width = img.clientWidth;
-                          height = img.clientHeight;
-                        }
-                      }
-                      // Also try event target
-                      if ((!width || !height) && (e as any).target) {
-                        const target = (e as any).target as any;
-                        if (target?.naturalWidth && target?.naturalHeight) {
-                          width = target.naturalWidth;
-                          height = target.naturalHeight;
-                        }
-                      }
-                    }
-
-                    if (width && height) {
-                      // Only update if dimensions actually changed (prevent infinite loops)
-                      setImageDimensions(prev => {
-                        if (prev && prev.width === width && prev.height === height) {
-                          return prev; // No change
-                        }
-                        return { width, height };
-                      });
-
-                      // Recalculate displayed layout if we have container dimensions
-                      // Use requestAnimationFrame to batch updates and prevent loops
-                      if (containerDimensions) {
-                        requestAnimationFrame(() => {
-                          calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
-                        });
-                      }
-                    }
-                    // REMOVED: Dimension warning - not related to inference
-                  }}
-                  onError={(error) => {
-                    console.error('Image load error:', error);
-                  }}
-                />
-                {/* Guide Frame Overlay - Always visible when image is loaded */}
-                {/* CRITICAL: Use backend-provided dimensions if available, otherwise use detected dimensions */}
-                {(() => {
-                  // Priority: backend dimensions > detected dimensions
-                  const backendDims = validationResults?.image_dimensions;
-                  const finalDims = backendDims || imageDimensions;
-
-                  if (!finalDims || !displayedImageLayout) return null;
-
-                  // Map results to PolygonData format for component
-                  const polygons = (validationResults?.raw_results || []).map((r: any) => ({
-                    points: r.normalised_polygon || [],
-                    status: (r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing'),
-                    uuid: r.uuid || `slot-${r.slot_index}`,
-                  }));
-
-                  return (
-                    <PolygonOverlay
-                      polygons={polygons}
-                      imageWidth={finalDims.width}
-                      imageHeight={finalDims.height}
-                      displayedLayout={displayedImageLayout}
-                      containerStyle={styles.polygonOverlay}
-                      showGuideFrame={true}
-                    />
-                  );
-                })()}
-                {/* Debug: Show polygon count even if empty */}
-                {(!validationResults?.raw_results || validationResults.raw_results.length === 0) && validationResults && (
-                  <View style={styles.debugOverlay}>
-                    <Text style={styles.debugText}>
-                      No polygons in results (0 slots detected)
-                    </Text>
-                  </View>
-                )}
-              </Pressable>
-              <Text style={styles.imageName} numberOfLines={1}>
-                Image selected {validationResults?.raw_results && (` • ${validationResults.raw_results.length} slots`)} (Tap or Pinch to zoom)
-              </Text>
-            </View>
-          )}
+          ))}
         </View>
+      </View>
+    </>
+  );
 
-        {/* Action Buttons */}
-        <View style={styles.buttonGroup}>
+  const renderImagePicker = () => (
+    <View style={styles.formGroup}>
+      <Text style={styles.label}>Test Image:</Text>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <TouchableOpacity
+          style={[styles.imagePickerButton, { flex: 1 }]}
+          onPress={pickImage}
+        >
+          <Text style={styles.imagePickerButtonText}>📁 Gallery</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.imagePickerButton, { flex: 1, backgroundColor: '#0D9488' }]}
+          onPress={takePhoto}
+        >
+          <Text style={styles.imagePickerButtonText}>📸 Camera</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
 
-          <Pressable
-            style={({ pressed }) => [
-              styles.button,
-              styles.buttonSuccess,
-              (!selectedImage || !trayType || isProcessing) && styles.buttonDisabled,
-              pressed && { opacity: 0.7 }
-            ]}
-            onPress={(e) => {
-              // Prevent event bubbling and default behavior
-              e?.preventDefault?.();
-              e?.stopPropagation?.();
+  const renderImagePreview = () => {
+    if (!imageUri) return null;
 
-              if (!selectedImage || !trayType || isProcessing || isValidationRunningRef.current) {
-                if (!selectedImage || !trayType) {
-                  Alert.alert('Cannot Validate', `Missing: ${!selectedImage ? 'Image ' : ''}${!trayType ? 'Tray Type' : ''}`);
-                }
-                return;
+    return (
+      <View style={styles.imagePreview}>
+        <Pressable
+          onPress={handleImagePress}
+          style={[
+            styles.imageContainer,
+            imageDimensions ? { aspectRatio: imageDimensions.width / imageDimensions.height } : {}
+          ]}
+          onLayout={(e) => {
+            const { width, height } = e.nativeEvent.layout;
+            if (width && height) {
+              setContainerDimensions({ width, height });
+              if (imageDimensions) {
+                calculateDisplayedLayout(width, height, imageDimensions.width, imageDimensions.height);
               }
-
-              runValidation();
+            }
+          }}
+        >
+          <Image
+            ref={imageRef}
+            source={imageUri ? { uri: imageUri } : undefined}
+            style={styles.previewImage}
+            onLoad={(e) => {
+              const source = (e.nativeEvent as any).source || {};
+              let width = source.width || (e.nativeEvent as any).width;
+              let height = source.height || (e.nativeEvent as any).height;
+              if (width && height) {
+                setImageDimensions({ width, height });
+                if (containerDimensions) {
+                  requestAnimationFrame(() => {
+                    calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
+                  });
+                }
+              }
             }}
-            disabled={!selectedImage || !trayType || isProcessing}
-          >
-            <Text style={styles.buttonText}>
-              ✅ Validate {(!selectedImage || !trayType || isProcessing) ? '(Disabled)' : ''}
-            </Text>
-          </Pressable>
+          />
+          {(() => {
+            const finalDims = validationResults?.image_dimensions || imageDimensions;
+            if (!finalDims || !displayedImageLayout) {
+              if (validationResults && !displayedImageLayout) {
+                console.warn('⚠️ [TestValidationCard] Validation results present but displayedImageLayout missing');
+              }
+              return null;
+            }
+            const polygons = (validationResults?.raw_results || []).map(r => ({
+              points: r.normalised_polygon || [],
+              status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
+              uuid: r.uuid || `slot-${r.slot_index}`,
+            }));
+            return (
+              <PolygonOverlay
+                polygons={polygons}
+                imageWidth={finalDims.width}
+                imageHeight={finalDims.height}
+                displayedLayout={displayedImageLayout}
+                containerStyle={styles.polygonOverlay}
+                showGuideFrame={true}
+              />
+            );
+          })()}
+        </Pressable>
 
-          {/* ⚡️ ON-DEVICE INFERENCE BUTTON */}
+        <Text style={styles.imageName} numberOfLines={1}>
+          Image selected {validationResults?.raw_results && (` • ${validationResults.raw_results.length} slots`)} (Tap or Pinch to zoom)
+        </Text>
+      </View>
+    );
+  };
+
+  const renderPrimaryActions = () => (
+    <View style={styles.primaryActionsSection}>
+      {/* Bunker Mode Toggle */}
+      <TouchableOpacity
+        style={[styles.bunkerToggle, bunkerMode && styles.bunkerToggleActive]}
+        onPress={() => setBunkerMode(!bunkerMode)}
+      >
+        <Text style={styles.bunkerToggleText}>
+          {bunkerMode ? '🛡️ BUNKER MODE ACTIVE (OFFLINE)' : '🌐 ONLINE MODE (CLOUD ENABLED)'}
+        </Text>
+      </TouchableOpacity>
+
+      {!bunkerMode && (
+        <Pressable
+          style={({ pressed }) => [
+            styles.buttonNoFlex,
+            styles.buttonSuccess,
+            (!selectedImage || !trayType || isProcessing) && styles.buttonDisabled,
+            pressed && { opacity: 0.7 }
+          ]}
+          onPress={(e) => {
+            e?.preventDefault?.();
+            e?.stopPropagation?.();
+            if (!selectedImage || !trayType || isProcessing) return;
+            runValidation();
+          }}
+          disabled={!selectedImage || !trayType || isProcessing}
+        >
+          <Text style={styles.buttonText}>☁️ Cloud Validation</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+
+  const renderAiEdgeTools = () => (
+    <View style={styles.aiEdgeSection}>
+      <Text style={styles.sectionTitle}>🤖 On-Device AI Tools</Text>
+
+      <Pressable
+        style={({ pressed }) => [
+          styles.buttonNoFlex,
+          styles.buttonPrimary,
+          (!selectedImage) && styles.buttonDisabled,
+          pressed && { opacity: 0.7 }
+        ]}
+        onPress={runOnDeviceInference}
+        disabled={!selectedImage || isProcessing}
+      >
+        <Text style={styles.buttonText}>⚡️ Run SuperPoint Extraction</Text>
+      </Pressable>
+
+      <View style={styles.syncSection}>
+        <Text style={styles.subSectionTitle}>📦 Bunker Mode Assets</Text>
+        <Pressable
+          style={({ pressed }) => [
+            styles.buttonNoFlex,
+            { backgroundColor: isSyncing ? '#6B7280' : '#8B5CF6' }, // Purple
+            pressed && { opacity: 0.7 }
+          ]}
+          onPress={onSyncTemplate}
+          disabled={isSyncing}
+        >
+          {isSyncing ? (
+            <ActivityIndicator size="small" color="#fff" />
+          ) : (
+            <Text style={styles.buttonText}>💾 Sync Official Template (Cloud → Device)</Text>
+          )}
+        </Pressable>
+        {syncedTemplate.trayType && (
+          <Text style={styles.syncedInfo}>
+            ✅ {syncedTemplate.trayType} L{syncedTemplate.level} is cached locally
+          </Text>
+        )}
+      </View>
+
+      <View style={styles.lightGlueSection}>
+        <Text style={styles.subSectionTitle}>🤝 LightGlue Matcher</Text>
+        <View style={styles.verticalButtonGroup}>
           <Pressable
             style={({ pressed }) => [
-              styles.button,
-              { backgroundColor: '#9333EA', marginTop: 12 }, // Purple
+              styles.buttonNoFlex,
+              { backgroundColor: '#3B82F6' }, // Blue
               (!selectedImage) && styles.buttonDisabled,
               pressed && { opacity: 0.7 }
             ]}
-            onPress={runOnDeviceInference}
+            onPress={onRegisterReference}
             disabled={!selectedImage || isProcessing}
           >
-            <Text style={styles.buttonText}>
-              ⚡️ Run On-Device (ONNX)
-            </Text>
+            <Text style={styles.buttonText}>📸 Register Reference Image</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.buttonNoFlex,
+              { backgroundColor: '#10B981' }, // Green
+              (!selectedImage || !referenceFeatures) && styles.buttonDisabled,
+              pressed && { opacity: 0.7 }
+            ]}
+            onPress={onMatchOnDevice}
+            disabled={!selectedImage || !referenceFeatures || isProcessing}
+          >
+            <Text style={styles.buttonText}>📱 In-Device Validation</Text>
           </Pressable>
         </View>
+      </View>
+    </View>
+  );
 
-        {/* Results Card */}
-        {validationResults && (
-          <View style={styles.resultsCard}>
-            <Text style={styles.resultsTitle}>Validation Results</Text>
+  const renderAnalysisDashboard = () => {
+    if (!validationResults?.raw_results || validationResults.raw_results.length === 0) return null;
 
-            {isProcessing ? (
-              <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#9333EA" />
-                <Text style={styles.loadingText}>Processing... {progress}</Text>
-              </View>
-            ) : validationError ? (
-              <View style={styles.errorContainer}>
-                <Text style={styles.errorText}>❌ Error: {validationError}</Text>
-              </View>
-            ) : (
-              <View style={styles.resultsContent}>
-                <View style={styles.resultSummary}>
-                  <Text style={styles.resultSummaryText}>
-                    <Text style={styles.resultSummaryLabel}>Status:</Text> Completed
+    return (
+      <View style={styles.analysisDashboard}>
+        <Text style={styles.analysisTitle}>📊 Accuracy Analysis</Text>
+        <View style={styles.analysisGrid}>
+          {/* Status breakdown */}
+          <View style={styles.analysisCard}>
+            <Text style={styles.analysisCardTitle}>Status</Text>
+            <Text style={styles.analysisStatFull}>
+              ✅ Full: {validationResults.raw_results.filter(r => r.setting?.fitted).length}
+            </Text>
+            <Text style={styles.analysisStatEmpty}>
+              ⬜ Empty: {validationResults.raw_results.filter(r => r.setting?.empty).length}
+            </Text>
+            <Text style={styles.analysisStatError}>
+              ❌ Wrong: {validationResults.raw_results.filter(r => !r.setting?.fitted && !r.setting?.empty).length}
+            </Text>
+          </View>
+
+          {/* Confidence breakdown */}
+          <View style={styles.analysisCard}>
+            <Text style={styles.analysisCardTitle}>Confidence</Text>
+            <Text style={styles.analysisStatFull}>
+              🟢 High: {validationResults.raw_results.filter(r => (r.confidence || 0) >= 0.7).length}
+            </Text>
+            <Text style={styles.analysisStatMedium}>
+              🟡 Medium: {validationResults.raw_results.filter(r => (r.confidence || 0) >= 0.4 && (r.confidence || 0) < 0.7).length}
+            </Text>
+            <Text style={styles.analysisStatError}>
+              🔴 Low: {validationResults.raw_results.filter(r => (r.confidence || 0) < 0.4).length}
+            </Text>
+          </View>
+
+          {/* Feature types */}
+          <View style={styles.analysisCard}>
+            <Text style={styles.analysisCardTitle}>Features</Text>
+            {(() => {
+              const featureTypes: { [key: string]: number } = {};
+              validationResults.raw_results.forEach(r => {
+                const ft = r.feature_type || 'unknown';
+                featureTypes[ft] = (featureTypes[ft] || 0) + 1;
+              });
+              return Object.entries(featureTypes).map(([ft, count]) => (
+                <Text key={ft} style={styles.analysisFeatureType}>
+                  {ft}: {count}
+                </Text>
+              ));
+            })()}
+          </View>
+
+          {/* Average metrics */}
+          <View style={styles.analysisCard}>
+            <Text style={styles.analysisCardTitle}>Averages</Text>
+            <Text style={styles.analysisMetric}>
+              Sim: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.sim_ratio || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+            </Text>
+            <Text style={styles.analysisMetric}>
+              Conf: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.confidence || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+            </Text>
+            <Text style={styles.analysisMetric}>
+              Thr: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.threshold || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+            </Text>
+          </View>
+        </View>
+
+        {/* Problem slots */}
+        {validationResults.raw_results.filter((r: any) => r.low_confidence).length > 0 && (
+          <View style={styles.problemSlots}>
+            <Text style={styles.problemSlotsTitle}>⚠️ Low Confidence Slots:</Text>
+            <Text style={styles.problemSlotsList}>
+              {validationResults.raw_results
+                .filter(r => r.low_confidence)
+                .map(r => `#${r.slot_index + 1}`)
+                .join(', ')}
+            </Text>
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const renderResults = () => {
+    if (!validationResults) return null;
+
+    return (
+      <View style={styles.resultsCard}>
+        <Text style={styles.resultsTitle}>Validation Results</Text>
+
+        {isProcessing ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color="#9333EA" />
+            <Text style={styles.loadingText}>Processing... {progress}</Text>
+          </View>
+        ) : validationError ? (
+          <View style={styles.errorContainer}>
+            <Text style={styles.errorText}>❌ Error: {validationError}</Text>
+          </View>
+        ) : (
+          <View style={styles.resultsContent}>
+            <View style={styles.resultSummary}>
+              <Text style={styles.resultSummaryText}>
+                <Text style={styles.resultSummaryLabel}>Status:</Text> Completed
+              </Text>
+              {actualTestResolution && (
+                <Text style={styles.resultSummaryText}>
+                  <Text style={styles.resultSummaryLabel}>Test Resolution:</Text> {actualTestResolution.width}×{actualTestResolution.height}
+                </Text>
+              )}
+              {validationResults.detected_instruments && (
+                <Text style={styles.resultSummaryText}>
+                  <Text style={styles.resultSummaryLabel}>Detected Instruments:</Text>{' '}
+                  {validationResults.detected_instruments.length}
+                </Text>
+              )}
+              {validationResults.missing_instruments && (
+                <Text style={styles.resultSummaryText}>
+                  <Text style={styles.resultSummaryLabel}>Missing Instruments:</Text>{' '}
+                  {validationResults.missing_instruments.length}
+                </Text>
+              )}
+            </View>
+
+            {renderAnalysisDashboard()}
+
+            {/* Debug Raw Results Toggle */}
+            {validationResults && (
+              <View style={{ marginTop: 16 }}>
+                <TouchableOpacity
+                  style={[styles.imagePickerButton, { backgroundColor: '#475569', marginBottom: 8 }]}
+                  onPress={() => setShowRawResults(!showRawResults)}
+                >
+                  <Text style={styles.imagePickerButtonText}>
+                    {showRawResults ? 'Hide Raw JSON' : '🔍 View Raw JSON from Cloud'}
                   </Text>
-                  {actualTestResolution && (
-                    <Text style={styles.resultSummaryText}>
-                      <Text style={styles.resultSummaryLabel}>Test Resolution:</Text> {actualTestResolution.width}×{actualTestResolution.height}
-                    </Text>
-                  )}
-                  {validationResults.detected_instruments && (
-                    <Text style={styles.resultSummaryText}>
-                      <Text style={styles.resultSummaryLabel}>Detected Instruments:</Text>{' '}
-                      {validationResults.detected_instruments.length}
-                    </Text>
-                  )}
-                  {validationResults.missing_instruments && (
-                    <Text style={styles.resultSummaryText}>
-                      <Text style={styles.resultSummaryLabel}>Missing Instruments:</Text>{' '}
-                      {validationResults.missing_instruments.length}
-                    </Text>
-                  )}
-                </View>
+                </TouchableOpacity>
 
-                {/* ✅ ERROR ANALYSIS DASHBOARD */}
-                {validationResults.raw_results && validationResults.raw_results.length > 0 && (
-                  <View style={styles.analysisDashboard}>
-                    <Text style={styles.analysisTitle}>📊 Accuracy Analysis</Text>
-                    <View style={styles.analysisGrid}>
-                      {/* Status breakdown */}
-                      <View style={styles.analysisCard}>
-                        <Text style={styles.analysisCardTitle}>Status</Text>
-                        <Text style={styles.analysisStatFull}>
-                          ✅ Full: {validationResults.raw_results.filter((r: any) => r.setting?.fitted).length}
-                        </Text>
-                        <Text style={styles.analysisStatEmpty}>
-                          ⬜ Empty: {validationResults.raw_results.filter((r: any) => r.setting?.empty).length}
-                        </Text>
-                        <Text style={styles.analysisStatWrong}>
-                          ❌ Wrong: {validationResults.raw_results.filter((r: any) => !r.setting?.fitted && !r.setting?.empty).length}
-                        </Text>
-                      </View>
-
-                      {/* Confidence breakdown */}
-                      <View style={styles.analysisCard}>
-                        <Text style={styles.analysisCardTitle}>Confidence</Text>
-                        <Text style={styles.analysisStatHigh}>
-                          🟢 High: {validationResults.raw_results.filter((r: any) => (r.confidence || 0) >= 0.7).length}
-                        </Text>
-                        <Text style={styles.analysisStatMedium}>
-                          🟡 Medium: {validationResults.raw_results.filter((r: any) => (r.confidence || 0) >= 0.4 && (r.confidence || 0) < 0.7).length}
-                        </Text>
-                        <Text style={styles.analysisStatLow}>
-                          🔴 Low: {validationResults.raw_results.filter((r: any) => (r.confidence || 0) < 0.4).length}
-                        </Text>
-                      </View>
-
-                      {/* Feature types */}
-                      <View style={styles.analysisCard}>
-                        <Text style={styles.analysisCardTitle}>Features</Text>
-                        {(() => {
-                          const featureTypes: { [key: string]: number } = {};
-                          validationResults.raw_results.forEach((r: any) => {
-                            const ft = r.feature_type || 'unknown';
-                            featureTypes[ft] = (featureTypes[ft] || 0) + 1;
-                          });
-                          return Object.entries(featureTypes).map(([ft, count]) => (
-                            <Text key={ft} style={styles.analysisFeatureType}>
-                              {ft}: {count}
-                            </Text>
-                          ));
-                        })()}
-                      </View>
-
-                      {/* Average metrics */}
-                      <View style={styles.analysisCard}>
-                        <Text style={styles.analysisCardTitle}>Averages</Text>
-                        <Text style={styles.analysisMetric}>
-                          Sim: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.sim_ratio || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
-                        </Text>
-                        <Text style={styles.analysisMetric}>
-                          Conf: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.confidence || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
-                        </Text>
-                        <Text style={styles.analysisMetric}>
-                          Thr: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.threshold || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Problem slots */}
-                    {validationResults.raw_results.filter((r: any) => r.low_confidence).length > 0 && (
-                      <View style={styles.problemSlots}>
-                        <Text style={styles.problemSlotsTitle}>⚠️ Low Confidence Slots:</Text>
-                        <Text style={styles.problemSlotsList}>
-                          {validationResults.raw_results
-                            .filter((r: any) => r.low_confidence)
-                            .map((r: any) => `#${r.slot_index + 1}`)
-                            .join(', ')}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                {validationResults.raw_results && validationResults.raw_results.length > 0 && (
-                  <View style={styles.resultsList}>
-                    {validationResults.raw_results.map((result: any, index: number) => (
-                      <View key={index} style={styles.resultItem}>
-                        <View style={styles.slotHeader}>
-                          <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
-                          <View
-                            style={[
-                              styles.statusBadge,
-                              result.setting?.empty
-                                ? styles.statusEmpty
-                                : result.setting?.fitted
-                                  ? styles.statusFilled
-                                  : styles.statusWrong,
-                            ]}
-                          >
-                            <Text style={styles.statusText}>
-                              {result.setting?.empty
-                                ? 'Empty'
-                                : result.setting?.fitted
-                                  ? 'Fitted'
-                                  : 'Wrong'}
-                            </Text>
-                          </View>
-                          {/* ✅ Low confidence warning */}
-                          {result.low_confidence && (
-                            <Text style={styles.lowConfidenceBadge}>⚠️ Low</Text>
-                          )}
-                          {result.uncertain && !result.low_confidence && (
-                            <Text style={styles.uncertainBadge}>❓</Text>
-                          )}
-                        </View>
-                        {/* Similarity Scores */}
-                        {(result.sim_ratio !== undefined || result.base_sim !== undefined) && (
-                          <View style={styles.simScores}>
-                            {result.feature_type && (
-                              <Text style={[styles.simScoreText, styles.featureType]}>
-                                {result.feature_type}
-                              </Text>
-                            )}
-                            <Text style={styles.simScoreText}>
-                              <Text style={styles.simScoreLabel}>Sim: </Text>
-                              {result.base_sim !== undefined
-                                ? (result.base_sim * 100).toFixed(1)
-                                : (result.sim_ratio * result.threshold * 100).toFixed(1)}%
-                              {(result.px_sim !== undefined && result.feat_sim !== undefined && (result.px_sim > 0 || result.feat_sim > 0)) && (
-                                <Text style={{ fontSize: 10, color: '#666' }}>
-                                  {' '}(Px: {(result.px_sim * 100).toFixed(0)}%, Feat: {(result.feat_sim * 100).toFixed(0)}%)
-                                </Text>
-                              )}
-                            </Text>
-                            <Text style={styles.simScoreText}>
-                              <Text style={styles.simScoreLabel}>Thr: </Text>
-                              {result.threshold !== undefined ? (result.threshold * 100).toFixed(1) : '?'}%
-                            </Text>
-                            <Text style={[
-                              styles.simScoreText,
-                              (result.base_sim !== undefined ? result.base_sim : result.sim_ratio * result.threshold) >= result.threshold
-                                ? styles.simPass
-                                : styles.simFail
-                            ]}>
-                              {(result.base_sim !== undefined ? result.base_sim : result.sim_ratio * result.threshold) >= result.threshold ? '✓' : '✗'}
-                            </Text>
-                            {/* ✅ Confidence Score */}
-                            {result.confidence !== undefined && (
-                              <Text style={[
-                                styles.simScoreText,
-                                styles.confidenceBadge,
-                                result.confidence >= 0.7 ? styles.confidenceHigh :
-                                  result.confidence >= 0.4 ? styles.confidenceMedium : styles.confidenceLow
-                              ]}>
-                                {(result.confidence * 100).toFixed(0)}%
-                              </Text>
-                            )}
-                          </View>
-                        )}
-                        {result.uuid && (
-                          <Text style={styles.uuid} numberOfLines={1}>
-                            {result.uuid}
-                          </Text>
-                        )}
-                      </View>
-                    ))}
+                {showRawResults && (
+                  <View style={styles.debugJsonContainer}>
+                    <ScrollView style={{ maxHeight: 400 }} nestedScrollEnabled={true}>
+                      <Text style={styles.debugJsonText}>
+                        {JSON.stringify({
+                          image_dimensions: validationResults.image_dimensions,
+                          raw_results_count: validationResults.raw_results?.length,
+                          first_result: validationResults.raw_results?.[0],
+                          all_results: validationResults.raw_results || []
+                        }, null, 2)}
+                      </Text>
+                    </ScrollView>
                   </View>
                 )}
               </View>
             )}
-          </View>
-        )}
 
-        {/* MOCK Unified Processing Overlay (matches CameraScreen) */}
-        {isProcessing && (
-          <View style={styles.processingOverlay}>
-            <ActivityIndicator size="large" color="#ffffff" />
-            <Text style={styles.processingText}>Processing image...</Text>
-            <Text style={styles.processingSubtext}>{progress || 'Please wait'}</Text>
-          </View>
-        )}
-
-        {/* Zoom Modal */}
-        <Modal
-          visible={isZoomed}
-          transparent={true}
-          animationType="fade"
-          onRequestClose={() => setIsZoomed(false)}
-        >
-          <View style={styles.modalContainer}>
-            <TouchableOpacity
-              style={styles.modalCloseButton}
-              onPress={() => setIsZoomed(false)}
-            >
-              <Text style={styles.modalCloseText}>✕ Close</Text>
-            </TouchableOpacity>
-
-            <View
-              style={styles.modalContent}
-              onLayout={(e) => {
-                const { width, height } = e.nativeEvent.layout;
-                // Only recalculate if we have valid dimensions
-                if (imageDimensions && width > 0 && height > 0) {
-                  // Calculate layout for zoomed view
-                  const imgAspect = imageDimensions.width / imageDimensions.height;
-                  const containerAspect = width / height;
-
-                  let displayedWidth, displayedHeight, offsetX = 0, offsetY = 0;
-
-                  if (imgAspect > containerAspect) {
-                    displayedWidth = width;
-                    displayedHeight = width / imgAspect;
-                    offsetY = (height - displayedHeight) / 2;
-                  } else {
-                    displayedHeight = height;
-                    displayedWidth = height * imgAspect;
-                    offsetX = (width - displayedWidth) / 2;
-                  }
-
-                  setZoomLayout({ x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight });
-                }
-              }}
-            >
-              <ScrollView
-                maximumZoomScale={5}
-                minimumZoomScale={1}
-                showsHorizontalScrollIndicator={false}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ width: '100%', height: '100%' }}
-                centerContent={true}
-              >
-                {imageUri && (
-                  <>
-                    <Image
-                      source={{ uri: imageUri }}
-                      style={styles.modalImage}
-                      resizeMode="contain"
-                    />
-
-                    {validationResults && zoomLayout && (
-                      (() => {
-                        const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
-                        // Ensure raw_results is an array
-                        const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
-
-                        const polygons = rawResults.map((r: any) => ({
-                          points: r.normalised_polygon || [],
-                          status: (r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing'),
-                          uuid: r.uuid || `slot-${r.slot_index}`,
-                        }));
-                        return (
-                          <PolygonOverlay
-                            polygons={polygons}
-                            imageWidth={finalDims.width}
-                            imageHeight={finalDims.height}
-                            displayedLayout={zoomLayout}
-                            containerStyle={styles.polygonOverlay}
-                            showGuideFrame={true}
-                          />
-                        );
-                      })()
+            {validationResults.raw_results && validationResults.raw_results.length > 0 && (
+              <View style={styles.resultsList}>
+                {validationResults.raw_results.map((result, index) => (
+                  <View key={index} style={styles.resultItem}>
+                    <View style={styles.slotHeader}>
+                      <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          result.setting?.empty || (!result.setting?.fitted)
+                            ? styles.statusEmpty
+                            : styles.statusFilled,
+                        ]}
+                      >
+                        <Text style={styles.statusText}>
+                          {result.setting?.empty
+                            ? 'Empty'
+                            : result.setting?.fitted
+                              ? 'Fitted'
+                              : 'Wrong'}
+                        </Text>
+                      </View>
+                      {result.low_confidence && (
+                        <Text style={styles.lowConfidenceBadge}>⚠️ Low</Text>
+                      )}
+                      {result.uncertain && !result.low_confidence && (
+                        <Text style={styles.uncertainBadge}>❓</Text>
+                      )}
+                    </View>
+                    {(result.sim_ratio !== undefined || result.base_sim !== undefined) && (
+                      <View style={styles.simScores}>
+                        {result.feature_type && (
+                          <Text style={[styles.simScoreText, styles.featureType]}>
+                            {result.feature_type}
+                          </Text>
+                        )}
+                        <Text style={styles.simScoreText}>
+                          <Text style={styles.simScoreLabel}>Sim: </Text>
+                          {result.base_sim !== undefined
+                            ? (result.base_sim * 100).toFixed(1)
+                            : ((result.sim_ratio || 0) * (result.threshold || 0) * 100).toFixed(1)}%
+                          {(result.px_sim !== undefined && result.feat_sim !== undefined && (result.px_sim > 0 || result.feat_sim > 0)) && (
+                            <Text style={{ fontSize: 10, color: '#666' }}>
+                              {' '}(Px: {(result.px_sim * 100).toFixed(0)}%, Feat: {(result.feat_sim * 100).toFixed(0)}%)
+                            </Text>
+                          )}
+                        </Text>
+                        <Text style={styles.simScoreText}>
+                          <Text style={styles.simScoreLabel}>Thr: </Text>
+                          {result.threshold !== undefined ? (result.threshold * 100).toFixed(1) : '?'}%
+                        </Text>
+                        <Text style={[
+                          styles.simScoreText,
+                          (result.base_sim !== undefined ? result.base_sim : (result.sim_ratio || 0) * (result.threshold || 0)) >= (result.threshold || 0)
+                            ? styles.simPass
+                            : styles.simFail
+                        ]}>
+                          {(result.base_sim !== undefined ? result.base_sim : (result.sim_ratio || 0) * (result.threshold || 0)) >= (result.threshold || 0) ? '✓' : '✗'}
+                        </Text>
+                        {result.confidence !== undefined && (
+                          <Text style={[
+                            styles.simScoreText,
+                            styles.confidenceBadge,
+                            result.confidence >= 0.7 ? styles.confidenceHigh :
+                              result.confidence >= 0.4 ? styles.confidenceMedium : styles.confidenceLow
+                          ]}>
+                            {(result.confidence * 100).toFixed(0)}%
+                          </Text>
+                        )}
+                      </View>
                     )}
-                  </>
-                )}
-              </ScrollView>
-            </View>
+                    {result.uuid && (
+                      <Text style={styles.uuid} numberOfLines={1}>
+                        {result.uuid}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
-        </Modal>
-
+        )}
       </View>
-    </View >
+    );
+  };
+
+  return (
+    <View style={styles.card}>
+      {renderHeader()}
+
+      <View style={styles.cardBody}>
+        {renderForm()}
+        {renderImagePicker()}
+        {renderImagePreview()}
+        {renderPrimaryActions()}
+        {renderAiEdgeTools()}
+        {renderResults()}
+      </View>
+
+      {/* MOCK Unified Processing Overlay (matches CameraScreen) */}
+      {isProcessing && (
+        <View style={styles.processingOverlay}>
+          <ActivityIndicator size="large" color="#ffffff" />
+          <Text style={styles.processingText}>Processing image...</Text>
+          <Text style={styles.processingSubtext}>{progress || 'Please wait'}</Text>
+        </View>
+      )}
+
+      {/* Zoom Modal */}
+      <Modal
+        visible={isZoomed}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setIsZoomed(false)}
+      >
+        <View style={styles.modalContainer}>
+          <TouchableOpacity
+            style={styles.modalCloseButton}
+            onPress={() => setIsZoomed(false)}
+          >
+            <Text style={styles.modalCloseText}>✕ Close</Text>
+          </TouchableOpacity>
+
+          <View
+            style={styles.modalContent}
+            onLayout={(e) => {
+              const { width: layoutWidth, height: layoutHeight } = e.nativeEvent.layout;
+              // Use results dimensions if available, else fallback to selected image dims
+              const finalImageDims = validationResults?.image_dimensions || imageDimensions;
+
+              if (finalImageDims && layoutWidth > 0 && layoutHeight > 0) {
+                const imgAspect = finalImageDims.width / finalImageDims.height;
+                const containerAspect = layoutWidth / layoutHeight;
+
+                let displayedWidth, displayedHeight, offsetX = 0, offsetY = 0;
+
+                if (imgAspect > containerAspect) {
+                  displayedWidth = layoutWidth;
+                  displayedHeight = layoutWidth / imgAspect;
+                  offsetY = (layoutHeight - displayedHeight) / 2;
+                } else {
+                  displayedHeight = layoutHeight;
+                  displayedWidth = layoutHeight * imgAspect;
+                  offsetX = (layoutWidth - displayedWidth) / 2;
+                }
+
+                setZoomLayout({ x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight });
+              }
+            }}
+          >
+            <ScrollView
+              maximumZoomScale={5}
+              minimumZoomScale={1}
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ width: '100%', height: '100%' }}
+              centerContent={true}
+            >
+              {imageUri && (
+                <>
+                  <Image
+                    source={imageUri ? { uri: imageUri } : undefined}
+                    style={styles.modalImage}
+                    resizeMode="contain"
+                  />
+
+                  {validationResults && zoomLayout && (
+                    (() => {
+                      const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
+                      // Ensure raw_results is an array
+                      const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
+
+                      const polygons = rawResults.map(r => ({
+                        points: r.normalised_polygon || [],
+                        status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
+                        uuid: r.uuid || `slot-${r.slot_index}`,
+                      }));
+                      return (
+                        <PolygonOverlay
+                          polygons={polygons}
+                          imageWidth={finalDims.width}
+                          imageHeight={finalDims.height}
+                          displayedLayout={zoomLayout}
+                          containerStyle={styles.polygonOverlay}
+                          showGuideFrame={true}
+                        />
+                      );
+                    })()
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
@@ -1093,19 +1536,10 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   imageContainer: {
-    position: 'relative',
     width: '100%',
-    ...(Platform.OS === 'web' ? {
-      maxWidth: '95vw' as any, // Even larger for web debugging
-      minHeight: 600,
-      maxHeight: '80vh' as any, // Limit height so it doesn't take entire screen
-    } : {
-      maxWidth: 600,
-    }),
-    aspectRatio: 1.5, // Maintain aspect ratio (5472/3648 ≈ 1.5)
     marginBottom: 8,
     borderRadius: 8,
-    overflow: 'visible', // Changed to 'visible' so polygons can extend if needed
+    overflow: 'visible',
     backgroundColor: '#f0f0f0',
     borderWidth: 2,
     borderColor: '#e0e0e0',
@@ -1151,13 +1585,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666',
   },
-  buttonGroup: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 8,
+  subSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#4b5563',
+    marginBottom: 12,
+  },
+  verticalButtonGroup: {
+    flexDirection: 'column',
+    gap: 12,
   },
   button: {
     flex: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  buttonNoFlex: {
+    width: '100%',
     paddingVertical: 14,
     paddingHorizontal: 16,
     borderRadius: 8,
@@ -1176,6 +1622,30 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '700',
+  },
+  primaryActionsSection: {
+    marginTop: 24,
+    marginBottom: 16,
+  },
+  aiEdgeSection: {
+    marginTop: 8,
+    padding: 16,
+    backgroundColor: '#F3F4F6', // Light gray background
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#374151',
+    marginBottom: 16,
+  },
+  lightGlueSection: {
+    marginTop: 20,
+    paddingTop: 20,
+    borderTopWidth: 1,
+    borderTopColor: '#D1D5DB',
   },
   resultsCard: {
     marginTop: 20,
@@ -1261,9 +1731,7 @@ const styles = StyleSheet.create({
   statusFilled: {
     backgroundColor: '#d1fae5',
   },
-  statusWrong: {
-    backgroundColor: '#fee2e2', // Red background for wrong (same as empty)
-  },
+  // statusError is consolidated with statusEmpty as they use same color
   statusText: {
     fontSize: 12,
     fontWeight: '600',
@@ -1385,26 +1853,17 @@ const styles = StyleSheet.create({
     color: '#6b7280',
     marginBottom: 2,
   },
-  analysisStatWrong: {
-    fontSize: 12,
-    color: '#dc2626',
-    marginBottom: 2,
-  },
-  analysisStatHigh: {
-    fontSize: 12,
-    color: '#059669',
-    marginBottom: 2,
-  },
   analysisStatMedium: {
     fontSize: 12,
     color: '#d97706',
     marginBottom: 2,
   },
-  analysisStatLow: {
+  analysisStatError: {
     fontSize: 12,
     color: '#dc2626',
     marginBottom: 2,
   },
+  // analysisStatHigh consolidated with analysisStatFull
   analysisFeatureType: {
     fontSize: 11,
     color: '#7c3aed',
@@ -1521,5 +1980,50 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: 'bold',
     fontSize: 16,
+  },
+  debugJsonContainer: {
+    backgroundColor: '#111827',
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 8,
+  },
+  debugJsonText: {
+    color: '#10B981',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    fontSize: 11,
+  },
+  bunkerToggle: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#fff',
+    borderWidth: 2,
+    borderColor: '#3b82f6',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  bunkerToggleActive: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#2563eb',
+  },
+  bunkerToggleText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#1d4ed8',
+  },
+  syncSection: {
+    backgroundColor: '#f3f4f6',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+  },
+  syncedInfo: {
+    fontSize: 12,
+    color: '#059669',
+    marginTop: 8,
+    fontStyle: 'italic',
+    textAlign: 'center',
   },
 });

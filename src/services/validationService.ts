@@ -81,8 +81,8 @@ function transformValidationResults(rawResults: any): ValidationRunResponse['val
     type: typeof rawResults,
     isArray: Array.isArray(rawResults),
     length: Array.isArray(rawResults) ? rawResults.length : 'N/A',
-    sample: rawResults && Array.isArray(rawResults) && rawResults.length > 0 
-      ? JSON.stringify(rawResults[0]).substring(0, 500) 
+    sample: rawResults && Array.isArray(rawResults) && rawResults.length > 0
+      ? JSON.stringify(rawResults[0]).substring(0, 500)
       : 'null',
   });
 
@@ -109,12 +109,12 @@ function transformValidationResults(rawResults: any): ValidationRunResponse['val
 
       // Extract polygon - backend uses normalised_polygon (normalized 0-1 coordinates)
       const normalised_polygon = item.normalised_polygon || item.polygon;
-      
+
       // For debugging: log polygon info
       if (!normalised_polygon || normalised_polygon.length === 0) {
         console.log(`🔵 [transformValidationResults] Slot ${item.slot_index}: No polygon data`);
       }
-      
+
       const instrument = {
         uuid: item.uuid || `slot-${item.slot_index}`, // Use slot_index as fallback uuid for debugging
         name: item.name || item.uuid || `Slot ${item.slot_index}`, // Add name if available
@@ -250,7 +250,7 @@ export class ValidationService {
       const endpoint = '/api/v2/validations/runs/compat-mobile';
       const fullUrl = `${APP_CONFIG.mlApiBaseUrl}${endpoint}`;
       console.log('🔵 [ValidationService] Calling ML endpoint:', fullUrl);
-      
+
       // Check if we have auth token before making request
       const { authService } = await import('./authService');
       const stored = await authService.getStoredTokens();
@@ -260,72 +260,82 @@ export class ValidationService {
         mlApiBaseUrl: APP_CONFIG.mlApiBaseUrl,
         isLocal: APP_CONFIG.isLocalInference(),
       });
-      
+
       const response = await mlApiClient.post(
         endpoint,
         request
       );
-      
+
       console.log('🔵 [ValidationService] Received response, type:', typeof response);
 
       // Parse streaming response format: "0:10\n1:10\n...\n10:10\n[{...}]\n"
       // This matches exactly how tray_builder parses the /compat endpoint
       let validationResults: any = null;
-      
+
       console.log('🔵 [ValidationService] Raw response type:', typeof response);
-      console.log('🔵 [ValidationService] Raw response (first 1000 chars):', 
+      console.log('🔵 [ValidationService] Raw response (first 1000 chars):',
         typeof response === 'string' ? response.substring(0, 1000) : JSON.stringify(response).substring(0, 1000));
-      
+
       // Extract image dimensions from response (if provided by backend)
       let imageDimensions: { width: number; height: number } | null = null;
-      
+
       if (typeof response === 'string') {
         // Response is a string (streaming format from /compat endpoint)
         // Format: "0:10\n1:10\n...\n10:10\nIMAGE_DIMENSIONS:width:height\n[{...results array...}]\n"
-        const lines = response.split('\n').filter(line => line.trim());
-        console.log('🔵 [ValidationService] Parsed lines:', lines.length);
-        
+        const rawLines = (response as string).split('\n');
+        console.log('🔵 [ValidationService] Total raw lines:', (response as string).length);
+
+        const lines = rawLines.filter(line => line.trim());
+        console.log('🔵 [ValidationService] Filtered non-empty lines:', lines.length);
+
         // Extract image dimensions from metadata line
         for (const line of lines) {
           const trimmed = line.trim();
+          console.log('🔍 [ValidationService] Inspecting line:', trimmed.substring(0, 50));
+
           if (trimmed.startsWith('IMAGE_DIMENSIONS:')) {
             const parts = trimmed.substring('IMAGE_DIMENSIONS:'.length).split(':');
+            console.log('✅ [ValidationService] Found IMAGE_DIMENSIONS line, parts:', parts);
             if (parts.length === 2) {
               const width = parseInt(parts[0], 10);
               const height = parseInt(parts[1], 10);
               if (!isNaN(width) && !isNaN(height) && width > 0 && height > 0) {
                 imageDimensions = { width, height };
-                console.log('✅ [ValidationService] Extracted image dimensions from backend:', imageDimensions);
+                console.log('✅ [ValidationService] Successfully extracted image dimensions:', imageDimensions);
                 break;
+              } else {
+                console.error('🔴 [ValidationService] Invalid dimension values:', parts);
               }
+            } else {
+              console.error('🔴 [ValidationService] IMAGE_DIMENSIONS line has wrong number of parts:', parts.length);
             }
           }
         }
-        
+
         // Find the last line that is a JSON array (the results)
         // tray_builder does the same - finds the last JSON line
         for (let i = lines.length - 1; i >= 0; i--) {
           const line = lines[i].trim();
-          
+
           // Skip progress lines (e.g., "0:10", "1:10", "10:10")
           if (/^\d+:\d+$/.test(line)) {
             continue;
           }
-          
+
           // Skip image dimensions metadata line
           if (line.startsWith('IMAGE_DIMENSIONS:')) {
             continue;
           }
-          
+
           // Try to parse as JSON array (expected format from backend)
           try {
             const parsed = JSON.parse(line);
-            
+
             // Backend returns array: [{ slot_index, uuid, setting: {empty, fitted}, normalised_polygon }]
             if (Array.isArray(parsed)) {
               validationResults = parsed;
               console.log('✅ [ValidationService] Found results array with', parsed.length, 'items');
-              
+
               // Log first result to verify structure
               if (parsed.length > 0) {
                 const first = parsed[0];
@@ -351,20 +361,20 @@ export class ValidationService {
             console.log('⚠️ [ValidationService] Failed to parse line as JSON:', line.substring(0, 100));
           }
         }
-      } else if (response.validation_results) {
+      } else if ((response as any).validation_results) {
         // Response is already parsed (shouldn't happen with streaming, but handle it)
-        validationResults = response.validation_results;
+        validationResults = (response as any).validation_results;
       } else if (Array.isArray(response)) {
         // Response is directly an array (shouldn't happen with streaming, but handle it)
         validationResults = response;
       }
-      
+
       if (!validationResults) {
         console.error('🔴 [ValidationService] No validation results found in response');
         console.error('🔴 [ValidationService] Full response:', response);
         throw new Error('No validation results returned from server. Check console for response details.');
       }
-      
+
       // Ensure we have an array (backend always returns array)
       if (!Array.isArray(validationResults)) {
         console.warn('⚠️ [ValidationService] Results is not an array, wrapping:', typeof validationResults);
@@ -373,7 +383,7 @@ export class ValidationService {
 
       // Transform backend format to frontend format
       const transformedResults = transformValidationResults(validationResults);
-      
+
       // Add image dimensions to transformed results (if extracted from response)
       if (imageDimensions) {
         transformedResults.image_dimensions = imageDimensions;
@@ -394,7 +404,7 @@ export class ValidationService {
       } as ValidationRunResponse;
     } catch (error: any) {
       console.error('🔴 [ValidationService] Validation failed:', error);
-      
+
       // Handle 401 Unauthorized (token expired)
       if (error.status === 401 || error.code === 'UNAUTHORIZED') {
         throw {
@@ -403,7 +413,7 @@ export class ValidationService {
           shouldRelogin: true,
         };
       }
-      
+
       throw error;
     }
   }
@@ -482,7 +492,7 @@ export class ValidationService {
       // and provide better error messages
       const capture = await this.saveCapture(captureRequest);
       console.log('✅ [ValidationService] Capture saved, now saving record...');
-      
+
       const record = await this.saveRecord(recordRequest);
       console.log('✅ [ValidationService] Record saved');
 
@@ -491,7 +501,7 @@ export class ValidationService {
       return { capture, record };
     } catch (error: any) {
       console.error('🔴 [ValidationService] Failed to submit validation:', error);
-      
+
       // Provide more helpful error messages
       if (error.status === 401 || error.code === 'UNAUTHORIZED') {
         throw {
@@ -500,7 +510,7 @@ export class ValidationService {
           shouldRelogin: true,
         };
       }
-      
+
       throw error;
     }
   }

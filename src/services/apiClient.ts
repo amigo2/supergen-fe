@@ -30,7 +30,7 @@ class ApiClient {
     if (this.networkCheckCache && (now - this.networkCheckCache.timestamp) < this.NETWORK_CHECK_CACHE_TTL) {
       return this.networkCheckCache.isConnected;
     }
-    
+
     const state = await NetInfo.fetch();
     const isConnected = state.isConnected ?? false;
     this.networkCheckCache = { isConnected, timestamp: now };
@@ -81,7 +81,7 @@ class ApiClient {
     const base = this.baseURL.replace(/\/+$/, ''); // Remove trailing slashes
     const path = endpoint.replace(/^\/+/, '/'); // Ensure single leading slash
     const url = `${base}${path}`;
-    
+
     // REMOVED: Excessive logging for health checks - only log for actual API calls
     // Health checks are called frequently by dev tools and don't need logging
     if (!endpoint.includes('/health')) {
@@ -91,20 +91,25 @@ class ApiClient {
         headers: Object.keys(headers),
       });
     }
-    
+
     try {
       // Add timeout to prevent hanging requests (30 seconds)
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000);
-      
+
+      // If external signal provided, listen to it
+      if (options.signal) {
+        options.signal.addEventListener('abort', () => controller.abort());
+      }
+
       const response = await fetch(url, {
         ...options,
         headers,
         signal: controller.signal,
       });
-      
+
       clearTimeout(timeoutId);
-      
+
       // REMOVED: Excessive logging for health checks - only log for actual API calls
       if (!endpoint.includes('/health')) {
         console.log(`🔵 [API] Response: ${response.status} ${response.statusText}`, {
@@ -124,7 +129,7 @@ class ApiClient {
         } catch {
           // If JSON parsing fails, use empty object
         }
-        
+
         throw {
           message: errorData.message || errorData.detail || `HTTP ${response.status}: ${response.statusText}`,
           status: response.status,
@@ -138,13 +143,13 @@ class ApiClient {
       if (contentType && contentType.includes('application/json')) {
         return await response.json();
       }
-      
+
       // Handle text/plain (streaming responses from validation endpoint)
       if (contentType && contentType.includes('text/plain')) {
         const text = await response.text();
         return text as T;
       }
-      
+
       return {} as T;
     } catch (error) {
       if (error && typeof error === 'object' && 'message' in error) {

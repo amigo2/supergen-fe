@@ -216,8 +216,8 @@ export default function CameraScreen() {
   const getCameraDimensions = () => {
     if (!containerLayout) return { width: 0, height: 0, x: 0, y: 0 };
 
-    // We want 4:3 aspect ratio (e.g. 4032/3024 = 1.333...)
-    const targetAspect = 4 / 3;
+    // We want 16:9 aspect ratio for maximum sensor utilization in landscape
+    const targetAspect = 16 / 9;
     const containerAspect = containerLayout.width / containerLayout.height;
 
     let width, height;

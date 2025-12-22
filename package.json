@@ -29,6 +29,7 @@
     "expo-screen-orientation": "^9.0.8",
     "expo-secure-store": "~15.0.8",
     "expo-status-bar": "~3.0.9",
+    "jpeg-js": "^0.4.4",
     "nativewind": "^4.2.1",
     "onnxruntime-react-native": "^1.23.2",
     "react": "19.1.0",
