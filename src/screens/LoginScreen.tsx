@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, SafeAreaView } from 'react-native';
 import { useAppDispatch } from '../hooks/useAppDispatch';
 import { useAppSelector } from '../hooks/useAppSelector';
 import { loginSuccess, setLoading, setError } from '../stores/authSlice';
@@ -93,118 +92,90 @@ export default function LoginScreen() {
   }
 
   return (
-    <LinearGradient
-      colors={['#9333EA', '#EC4899']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.container}
-    >
-      <View style={styles.content}>
-        <ScalpelLogo size={160} />
-        <View style={styles.welcomeContainer}>
-          <Text style={styles.welcomeText}>Welcome</Text>
-          <Text style={styles.welcomeText}>to</Text>
-          <Text style={styles.welcomeText}>Scalpel AI</Text>
-        </View>
-        <Text style={styles.title}>Login to {selectedClient.toUpperCase()}</Text>
-        <Text style={styles.subtitle}>Sign in with your organization credentials</Text>
-        
-        <TouchableOpacity 
-          style={[styles.loginButton, (isLoggingIn || isLoading) && styles.loginButtonDisabled]} 
-          onPress={handleLogin}
-          disabled={isLoggingIn || isLoading}
-        >
-          <Text style={styles.loginButtonText}>
-            {isLoggingIn ? 'Opening SSO...' : 'Sign In with SSO'}
-          </Text>
-        </TouchableOpacity>
+    <SafeAreaView style={styles.container}>
+      <ScrollView 
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.content}>
+          {/* Logo */}
+          <ScalpelLogo size={36} />
 
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => {
-            console.log('🔵 [LoginScreen] Back button clicked');
-            router.back();
-          }}
-          disabled={isLoggingIn || isLoading}
-        >
-          <Text style={styles.backButtonText}>Back</Text>
-        </TouchableOpacity>
-      </View>
-    </LinearGradient>
+          {/* Title Section */}
+          <View style={styles.titleSection}>
+            <Text style={styles.title}>Sign in</Text>
+            <Text style={styles.subtitle}>Sign in with your corporate ID</Text>
+            
+            {/* Enter ID Button (SSO) - This is the main login button */}
+            <TouchableOpacity 
+              style={[styles.enterIdButton, (isLoggingIn || isLoading) && styles.buttonDisabled]} 
+              onPress={handleLogin}
+              disabled={isLoggingIn || isLoading}
+            >
+              <Text style={styles.enterIdButtonText}>
+                {isLoggingIn ? 'Opening SSO...' : 'Enter ID'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#ffffff',
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
   },
   content: {
     flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 64,
+    paddingBottom: 32,
     justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
   },
-  welcomeContainer: {
-    alignItems: 'center',
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  welcomeText: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: '#fff',
-    textAlign: 'center',
-    letterSpacing: 0.5,
-    lineHeight: 40,
+  titleSection: {
+    marginTop: 24,
+    gap: 24,
   },
   title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    marginTop: 8,
-    marginBottom: 12,
-    color: '#fff',
-    textAlign: 'center',
+    fontSize: 24,
+    fontWeight: '700',
+    lineHeight: 32,
+    color: '#09090b',
+    fontFamily: 'Inter',
   },
   subtitle: {
-    fontSize: 18,
-    color: '#fff',
-    marginBottom: 48,
-    textAlign: 'center',
-    opacity: 0.9,
+    fontSize: 14,
+    fontWeight: '400',
+    lineHeight: 20,
+    color: '#71717a',
+    fontFamily: 'Inter',
   },
-  loginButton: {
-    backgroundColor: '#9333EA',
-    paddingVertical: 18,
-    paddingHorizontal: 48,
-    borderRadius: 12,
+  enterIdButton: {
+    backgroundColor: '#14b8a6',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 9999,
     width: '100%',
-    maxWidth: 320,
     alignItems: 'center',
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
+    justifyContent: 'center',
+    gap: 8,
   },
-  loginButtonDisabled: {
+  enterIdButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    lineHeight: 20,
+    color: '#fafafa',
+    fontFamily: 'Inter',
+  },
+  buttonDisabled: {
     opacity: 0.6,
-  },
-  loginButtonText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  backButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-  },
-  backButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    opacity: 0.9,
   },
 });
 

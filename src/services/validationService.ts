@@ -7,6 +7,7 @@ export interface ValidationRunRequest {
   image_data: string; // base64 encoded image
   model_id?: string; // optional
   hardware_type?: 'b1' | 'ipad' | 'mobile'; // optional
+  feature_flags?: { [key: string]: boolean }; // optional
 }
 
 export interface ValidationRunResponse {
@@ -54,6 +55,8 @@ export interface ValidationRunResponse {
       width: number;
       height: number;
     };
+    // Original template polygons for debugging
+    template_polygons?: Array<Array<[number, number]>>;
   };
 }
 
@@ -242,6 +245,7 @@ export class ValidationService {
         level: request.level,
         image_size: `${imageSizeMB}MB`,
         mlApiBaseUrl: APP_CONFIG.mlApiBaseUrl,
+        feature_flags: request.feature_flags, // Log feature flags to verify
       });
 
       // Use ML API client for validation endpoints (they're on ML Lambda)
@@ -278,6 +282,7 @@ export class ValidationService {
 
       // Extract image dimensions from response (if provided by backend)
       let imageDimensions: { width: number; height: number } | null = null;
+      let templatePolygons: Array<Array<[number, number]>> | null = null;
 
       if (typeof response === 'string') {
         // Response is a string (streaming format from /compat endpoint)
@@ -302,12 +307,22 @@ export class ValidationService {
               if (!isNaN(width) && !isNaN(height) && width > 0 && height > 0) {
                 imageDimensions = { width, height };
                 console.log('✅ [ValidationService] Successfully extracted image dimensions:', imageDimensions);
-                break;
               } else {
                 console.error('🔴 [ValidationService] Invalid dimension values:', parts);
               }
             } else {
               console.error('🔴 [ValidationService] IMAGE_DIMENSIONS line has wrong number of parts:', parts.length);
+            }
+          } else if (trimmed.startsWith('TEMPLATE_POLYGONS:')) {
+            const jsonText = trimmed.substring('TEMPLATE_POLYGONS:'.length);
+            try {
+              const parsed = JSON.parse(jsonText);
+              if (Array.isArray(parsed)) {
+                templatePolygons = parsed;
+                console.log('✅ [ValidationService] Found TEMPLATE_POLYGONS metadata:', parsed.length, 'polygons');
+              }
+            } catch (e) {
+              console.error('🔴 [ValidationService] Failed to parse TEMPLATE_POLYGONS JSON:', e);
             }
           }
         }
@@ -390,6 +405,11 @@ export class ValidationService {
         console.log('✅ [ValidationService] Added image dimensions to response:', imageDimensions);
       } else {
         console.warn('⚠️ [ValidationService] No image dimensions found in backend response - polygons may render incorrectly!');
+      }
+
+      // Add template polygons for debugging
+      if (templatePolygons) {
+        transformedResults.template_polygons = templatePolygons;
       }
 
       console.log('✅ [ValidationService] Validation complete', {

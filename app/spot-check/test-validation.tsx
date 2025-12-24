@@ -46,11 +46,11 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 24,
     paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
+    borderBottomWidth: 0,
     backgroundColor: '#fff',
+    height: 48,
   },
   backButton: {
     paddingVertical: 8,
@@ -60,21 +60,22 @@ const styles = StyleSheet.create({
   backButtonText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#9333EA',
+    color: '#14b8a6',
   },
   headerTitleContainer: {
     flex: 1,
   },
   title: {
-    fontSize: 20,
+    fontSize: 24,
     fontWeight: '700',
-    color: '#333',
+    color: '#18181b',
+    lineHeight: 32,
   },
   scrollView: {
     flex: 1,
   },
   scrollViewContent: {
-    padding: 16,
+    padding: 0,
     paddingBottom: 40, // Extra padding at bottom to ensure content is fully visible
   },
 });

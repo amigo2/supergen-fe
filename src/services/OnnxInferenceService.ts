@@ -9,13 +9,27 @@ import * as jpeg from 'jpeg-js';
 let InferenceSession: any = null;
 let Tensor: any = null;
 
+console.log(`ℹ️ [OnnxService] Runtime Platform: ${Platform.OS}`);
+
 if (Platform.OS !== 'web') {
     try {
+        console.log('🔄 [OnnxService] Attempting to require onnxruntime-react-native...');
         const onnx = require('onnxruntime-react-native');
-        InferenceSession = onnx.InferenceSession;
-        Tensor = onnx.Tensor;
-    } catch (e) {
-        console.warn('⚠️ [OnnxService] Native ONNX dependency missing or failed to load');
+        if (onnx) {
+            console.log('✅ [OnnxService] Module required. Keys:', Object.keys(onnx));
+            InferenceSession = onnx.InferenceSession;
+            Tensor = onnx.Tensor;
+            console.log('✅ [OnnxService] InferenceSession:', !!InferenceSession, 'Tensor:', !!Tensor);
+        } else {
+            console.warn('⚠️ [OnnxService] onnxruntime-react-native returned null/undefined');
+        }
+    } catch (e: any) {
+        // Silencing 'install of null' which is a known native linking issue
+        if (e?.message?.includes('install')) {
+            console.warn('⚠️ [OnnxService] Native ONNX linking issue detected (install of null). On-device inference disabled.');
+        } else {
+            console.error('🔴 [OnnxService] Native ONNX load failed:', e);
+        }
     }
 }
 
@@ -57,8 +71,12 @@ class OnnxInferenceService {
         }
 
         try {
+            console.log(`🔄 [OnnxService] loadModels called. Platform: ${Platform.OS}, InferenceSession available: ${!!InferenceSession}`);
             if (this.isLoaded) return;
-            if (!InferenceSession) throw new Error('ONNX InferenceSession not available');
+            if (!InferenceSession) {
+                console.error(`🔴 [OnnxService] Cannot load models: InferenceSession is ${typeof InferenceSession}. Platform: ${Platform.OS}`);
+                throw new Error('ONNX InferenceSession not available');
+            }
 
             console.log('🔄 [OnnxService] Loading models...');
 

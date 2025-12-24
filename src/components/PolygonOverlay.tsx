@@ -124,15 +124,17 @@ export default function PolygonOverlay({
       height: displayedLayout.height,
     };
 
-    // REMOVED: Excessive logging - was causing thousands of logs per second
-    // console.log('🔍 [PolygonOverlay] SVG layout:', {
-    //   imageDimensions: { width: imageWidth, height: imageHeight },
-    //   displayedLayout,
-    //   svgSize: { width: svgWidth, height: svgHeight },
-    //   viewBox: `0 0 ${imageWidth} ${imageHeight}`,
-    //   aspectRatioImage: imageWidth / imageHeight,
-    //   aspectRatioDisplayed: displayedLayout.width / displayedLayout.height,
-    // });
+    // Use a simpler check that doesn't trigger lint errors
+    const layoutKey = `${displayedLayout.x}-${displayedLayout.y}-${displayedLayout.width}-${displayedLayout.height}`;
+    if ((global as any).lastLoggedLayout !== layoutKey) {
+      console.log('🔍 [PolygonOverlay] SVG layout updated:', {
+        imageAspect: (imageWidth / imageHeight).toFixed(2),
+        containerAspect: (displayedLayout.width / displayedLayout.height).toFixed(2),
+        layout: displayedLayout,
+        viewBox: `0 0 ${imageWidth} ${imageHeight}`
+      });
+      (global as any).lastLoggedLayout = layoutKey;
+    }
   } else {
     // Fallback: fill container (shouldn't happen on mobile with proper setup)
     svgWidth = "100%";
@@ -158,11 +160,15 @@ export default function PolygonOverlay({
     const x = (imageWidth - width) / 2;
     const y = (imageHeight - height) / 2;
 
-    console.log('📐 [PolygonOverlay] Guide Frame:', {
-      type: 'Standard (Fixed Aspect 1.92)',
-      x: x.toFixed(1), y: y.toFixed(1),
-      width: width.toFixed(1), height: height.toFixed(1)
-    });
+    // Log the guide frame for debugging
+    if ((global as any).lastLoggedGuideFrame !== JSON.stringify({ imageWidth, imageHeight })) {
+      console.log('📐 [PolygonOverlay] Guide Frame:', {
+        image: `${imageWidth}x${imageHeight}`,
+        aspect: (imageWidth / imageHeight).toFixed(2),
+        frame: { x: x.toFixed(1), y: y.toFixed(1), w: width.toFixed(1), h: height.toFixed(1) }
+      });
+      (global as any).lastLoggedGuideFrame = JSON.stringify({ imageWidth, imageHeight });
+    }
 
     return { x, y, width, height };
   };
@@ -180,7 +186,7 @@ export default function PolygonOverlay({
         width={svgWidth}
         height={svgHeight}
         viewBox={`0 0 ${imageWidth} ${imageHeight}`}
-        preserveAspectRatio="xMidYMid meet"
+        preserveAspectRatio="none"
         style={svgStyle}
       >
         <G>

@@ -93,9 +93,9 @@ class ApiClient {
     }
 
     try {
-      // Add timeout to prevent hanging requests (30 seconds)
+      // Add timeout to prevent hanging requests (120 seconds for local DeepAligner)
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      const timeoutId = setTimeout(() => controller.abort(), 120000);
 
       // If external signal provided, listen to it
       if (options.signal) {

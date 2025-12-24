@@ -271,16 +271,15 @@ export default function CameraScreen() {
             {/* Overlay: Rendered exactly as in TestValidationCard */}
             <PolygonOverlay
               polygons={[]} // No polygons initially
-              imageWidth={4032} // Mock full resolution
-              imageHeight={3024} // Mock full resolution
+              imageWidth={1920} // Use 16:9 capture resolution
+              imageHeight={1080} // Use 16:9 capture resolution
               showGuideFrame={true}
               displayedLayout={{
-                x: 0, // Relative to the CameraView container (which is 4:3)
+                x: 0, // Relative to the CameraView container (which is 16:9)
                 y: 0,
                 width: cameraDims.width,
                 height: cameraDims.height
               }}
-            // We pass containerLayout which is irrelevant here because we pass displayedLayout
             />
             <Text style={styles.guideText}>Align tray with guide before you proceed</Text>
           </View>

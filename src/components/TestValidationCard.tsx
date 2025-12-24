@@ -14,6 +14,7 @@ import {
   Platform,
   Modal,
   ScrollView,
+  Switch,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -67,6 +68,7 @@ interface ValidationResults {
   missing_instruments?: any[];
   raw_results?: ValidationResultItem[];
   image_dimensions?: { width: number; height: number } | null;
+  template_polygons?: [number, number][][];
 }
 
 export default function TestValidationCard({ selectedClient }: TestValidationCardProps) {
@@ -87,6 +89,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [showRawResults, setShowRawResults] = useState(false);
   const [bunkerMode, setBunkerMode] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [imageSource, setImageSource] = useState<'gallery' | 'camera'>('gallery');
   const [syncedTemplate, setSyncedTemplate] = useState<{
     imageUri: string | null;
     polygons: number[][][] | null;
@@ -98,8 +101,10 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [isZoomed, setIsZoomed] = useState(false);
   const [zoomLayout, setZoomLayout] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
 
-  // Match Parity State (Phase 3)
   const [referenceFeatures, setReferenceFeatures] = useState<any>(null);
+
+  // SuperGen Toggle
+  const [useSuperGen, setUseSuperGen] = useState(false);
 
   const imageRef = React.useRef<any>(null);
   const router = useRouter();
@@ -218,6 +223,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         setValidationResults(null);
         setValidationError(null);
         setActualTestResolution(null);
+        setImageSource('gallery');
       }
     } catch (error) {
       console.error('Error picking image:', error);
@@ -226,6 +232,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   };
 
   const takePhoto = async () => {
+    setImageSource('camera');
     // Navigate to our custom Camera Screen which has the overlay
     // Pass returnTo param so it knows to come back here instead of proceeding to scanning
     router.push({
@@ -394,6 +401,9 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         level: level,
         image_data: base64Image,
         hardware_type: 'mobile',
+        feature_flags: {
+          use_supergen: useSuperGen
+        }
       });
 
       console.log('✅ [TestValidationCard] Validation complete:', {
@@ -811,7 +821,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   // Sub-renderers for cleaner structure
   const renderHeader = () => (
     <View style={styles.cardHeader}>
-      <Text style={styles.cardTitle}>🧪 Test Validation</Text>
+      <Text style={styles.cardTitle}>Test Validation</Text>
     </View>
   );
 
@@ -831,21 +841,21 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
       {/* Level Selector */}
       <View style={styles.formGroup}>
-        <Text style={styles.label}>Level:</Text>
-        <View style={styles.levelButtons}>
+        <Text style={styles.label}>Level</Text>
+        <View style={styles.levelToggleContainer}>
           {[0, 1, 2].map((lvl) => (
             <TouchableOpacity
               key={lvl}
               style={[
-                styles.levelButton,
-                level === lvl.toString() && styles.levelButtonSelected,
+                styles.levelToggleButton,
+                level === lvl.toString() && styles.levelToggleButtonSelected,
               ]}
               onPress={() => setLevel(lvl.toString())}
             >
               <Text
                 style={[
-                  styles.levelButtonText,
-                  level === lvl.toString() && styles.levelButtonTextSelected,
+                  styles.levelToggleButtonText,
+                  level === lvl.toString() && styles.levelToggleButtonTextSelected,
                 ]}
               >
                 Level {lvl}
@@ -857,36 +867,67 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     </>
   );
 
-  const renderImagePicker = () => (
-    <View style={styles.formGroup}>
-      <Text style={styles.label}>Test Image:</Text>
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <TouchableOpacity
-          style={[styles.imagePickerButton, { flex: 1 }]}
-          onPress={pickImage}
-        >
-          <Text style={styles.imagePickerButtonText}>📁 Gallery</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.imagePickerButton, { flex: 1, backgroundColor: '#0D9488' }]}
-          onPress={takePhoto}
-        >
-          <Text style={styles.imagePickerButtonText}>📸 Camera</Text>
-        </TouchableOpacity>
+  const renderImagePicker = () => {
+    return (
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>Image Source</Text>
+        <View style={styles.imageSourceToggleContainer}>
+          <TouchableOpacity
+            style={[
+              styles.imageSourceToggleButton,
+              imageSource === 'gallery' && styles.imageSourceToggleButtonSelected,
+            ]}
+            onPress={async () => {
+              setImageSource('gallery');
+              await pickImage();
+            }}
+          >
+            <Text style={styles.imageSourceIcon}>📁</Text>
+            <Text
+              style={[
+                styles.imageSourceToggleButtonText,
+                imageSource === 'gallery' && styles.imageSourceToggleButtonTextSelected,
+              ]}
+            >
+              Gallery
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.imageSourceToggleButton,
+              imageSource === 'camera' && styles.imageSourceToggleButtonSelected,
+            ]}
+            onPress={() => {
+              setImageSource('camera');
+              takePhoto();
+            }}
+          >
+            <Text style={styles.imageSourceIcon}>📸</Text>
+            <Text
+              style={[
+                styles.imageSourceToggleButtonText,
+                imageSource === 'camera' && styles.imageSourceToggleButtonTextSelected,
+              ]}
+            >
+              Camera
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
-    </View>
-  );
+    );
+  };
 
   const renderImagePreview = () => {
-    if (!imageUri) return null;
-
     return (
-      <View style={styles.imagePreview}>
+      <View style={styles.imagePreviewContainer}>
         <Pressable
           onPress={handleImagePress}
           style={[
-            styles.imageContainer,
-            imageDimensions ? { aspectRatio: imageDimensions.width / imageDimensions.height } : {}
+            styles.imageViewer,
+            imageUri && imageDimensions ? {
+              height: undefined,
+              aspectRatio: imageDimensions.width / imageDimensions.height
+            } : {}
           ]}
           onLayout={(e) => {
             const { width, height } = e.nativeEvent.layout;
@@ -898,76 +939,133 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             }
           }}
         >
-          <Image
-            ref={imageRef}
-            source={imageUri ? { uri: imageUri } : undefined}
-            style={styles.previewImage}
-            onLoad={(e) => {
-              const source = (e.nativeEvent as any).source || {};
-              let width = source.width || (e.nativeEvent as any).width;
-              let height = source.height || (e.nativeEvent as any).height;
-              if (width && height) {
-                setImageDimensions({ width, height });
-                if (containerDimensions) {
-                  requestAnimationFrame(() => {
-                    calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
-                  });
-                }
-              }
-            }}
-          />
-          {(() => {
-            const finalDims = validationResults?.image_dimensions || imageDimensions;
-            if (!finalDims || !displayedImageLayout) {
-              if (validationResults && !displayedImageLayout) {
-                console.warn('⚠️ [TestValidationCard] Validation results present but displayedImageLayout missing');
-              }
-              return null;
-            }
-            const polygons = (validationResults?.raw_results || []).map(r => ({
-              points: r.normalised_polygon || [],
-              status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
-              uuid: r.uuid || `slot-${r.slot_index}`,
-            }));
-            return (
-              <PolygonOverlay
-                polygons={polygons}
-                imageWidth={finalDims.width}
-                imageHeight={finalDims.height}
-                displayedLayout={displayedImageLayout}
-                containerStyle={styles.polygonOverlay}
-                showGuideFrame={true}
+          {imageUri ? (
+            <>
+              <Image
+                ref={imageRef}
+                source={imageUri ? { uri: imageUri } : undefined}
+                style={styles.previewImage}
+                onLoad={(e) => {
+                  const source = (e.nativeEvent as any).source || {};
+                  let width = source.width || (e.nativeEvent as any).width;
+                  let height = source.height || (e.nativeEvent as any).height;
+                  if (width && height) {
+                    setImageDimensions({ width, height });
+                    if (containerDimensions) {
+                      requestAnimationFrame(() => {
+                        calculateDisplayedLayout(containerDimensions.width, containerDimensions.height, width, height);
+                      });
+                    }
+                  }
+                }}
               />
-            );
-          })()}
-        </Pressable>
+              {(() => {
+                const finalDims = validationResults?.image_dimensions || imageDimensions;
+                if (!finalDims || !displayedImageLayout) {
+                  if (validationResults && !displayedImageLayout) {
+                    console.warn('⚠️ [TestValidationCard] Validation results present but displayedImageLayout missing');
+                  }
+                  return null;
+                }
+                const polygons = (validationResults?.raw_results || []).map(r => ({
+                  points: r.normalised_polygon || [],
+                  status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
+                  uuid: r.uuid || `slot-${r.slot_index}`,
+                }));
 
-        <Text style={styles.imageName} numberOfLines={1}>
-          Image selected {validationResults?.raw_results && (` • ${validationResults.raw_results.length} slots`)} (Tap or Pinch to zoom)
-        </Text>
+                // Add template polygons for visual alignment debugging
+                const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
+                  points: tp,
+                  color: 'rgba(0, 255, 255, 0.6)', // Cyan for template
+                  status: 'template' as any,
+                  label: `T${idx + 1}`,
+                  uuid: `template-${idx}`,
+                }));
+
+                const allPolygons = [...polygons, ...templatePolys];
+
+                // CRITICAL: Always use local imageDimensions for the overlay logic on mobile.
+                // The backend image_dimensions are only for parity/metadata, but visual 
+                // alignment MUST stay locked to the pixels currently rendered on screen (local camera capture 16:9).
+                const overlayImageWidth = imageDimensions?.width || 1920;
+                const overlayImageHeight = imageDimensions?.height || 1080;
+
+                return (
+                  <PolygonOverlay
+                    polygons={allPolygons}
+                    imageWidth={overlayImageWidth}
+                    imageHeight={overlayImageHeight}
+                    displayedLayout={displayedImageLayout}
+                    containerStyle={styles.polygonOverlay}
+                    showGuideFrame={true}
+                  />
+                );
+              })()}
+            </>
+          ) : (
+            <View style={styles.emptyImagePlaceholder}>
+              <Svg style={styles.dashedBorderOverlay} width="100%" height="100%">
+                <Rect
+                  x="0"
+                  y="0"
+                  width="100%"
+                  height="100%"
+                  fill="none"
+                  stroke="#1f5bff"
+                  strokeWidth="1"
+                  strokeDasharray="8 4"
+                  rx="8"
+                />
+              </Svg>
+              <Text style={styles.emptyImagePlaceholderText}>No image selected</Text>
+            </View>
+          )}
+        </Pressable>
+        <TouchableOpacity
+          style={styles.validateButton}
+          onPress={() => {
+            if (!selectedImage || !trayType || isProcessing) return;
+            runValidation();
+          }}
+          disabled={!selectedImage || !trayType || isProcessing}
+        >
+          <Text style={styles.validateButtonIcon}>✓</Text>
+          <Text style={styles.validateButtonText}>Validate</Text>
+        </TouchableOpacity>
       </View>
     );
   };
 
   const renderPrimaryActions = () => (
     <View style={styles.primaryActionsSection}>
+      {/* SuperGen Toggle */}
+      <View style={styles.toggleRow}>
+        <Text style={styles.toggleLabel}>Use SuperGen</Text>
+        <Switch
+          value={useSuperGen}
+          onValueChange={setUseSuperGen}
+          trackColor={{ false: '#e4e4e7', true: '#14b8a6' }}
+          thumbColor={useSuperGen ? '#fff' : '#f4f3f4'}
+          ios_backgroundColor="#e4e4e7"
+        />
+      </View>
+
       {/* Bunker Mode Toggle */}
       <TouchableOpacity
         style={[styles.bunkerToggle, bunkerMode && styles.bunkerToggleActive]}
         onPress={() => setBunkerMode(!bunkerMode)}
       >
         <Text style={styles.bunkerToggleText}>
-          {bunkerMode ? '🛡️ BUNKER MODE ACTIVE (OFFLINE)' : '🌐 ONLINE MODE (CLOUD ENABLED)'}
+          {bunkerMode ? '🛡️ Bunker Mode (Offline)' : '🌐 Online Mode (Cloud)'}
         </Text>
       </TouchableOpacity>
 
+      {/* Cloud Validation Button (only shown when not in bunker mode) */}
       {!bunkerMode && (
-        <Pressable
-          style={({ pressed }) => [
-            styles.buttonNoFlex,
-            styles.buttonSuccess,
+        <TouchableOpacity
+          style={[
+            styles.cloudValidationButton,
             (!selectedImage || !trayType || isProcessing) && styles.buttonDisabled,
-            pressed && { opacity: 0.7 }
           ]}
           onPress={(e) => {
             e?.preventDefault?.();
@@ -977,8 +1075,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
           }}
           disabled={!selectedImage || !trayType || isProcessing}
         >
-          <Text style={styles.buttonText}>☁️ Cloud Validation</Text>
-        </Pressable>
+          <Text style={styles.cloudValidationButtonText}>☁️ Cloud Validation</Text>
+        </TouchableOpacity>
       )}
     </View>
   );
@@ -1149,7 +1247,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
         {isProcessing ? (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#9333EA" />
+            <ActivityIndicator size="large" color="#14b8a6" />
             <Text style={styles.loadingText}>Processing... {progress}</Text>
           </View>
         ) : validationError ? (
@@ -1187,10 +1285,10 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             {validationResults && (
               <View style={{ marginTop: 16 }}>
                 <TouchableOpacity
-                  style={[styles.imagePickerButton, { backgroundColor: '#475569', marginBottom: 8 }]}
+                  style={[styles.buttonNoFlex, { backgroundColor: '#475569', marginBottom: 8 }]}
                   onPress={() => setShowRawResults(!showRawResults)}
                 >
-                  <Text style={styles.imagePickerButtonText}>
+                  <Text style={styles.buttonText}>
                     {showRawResults ? 'Hide Raw JSON' : '🔍 View Raw JSON from Cloud'}
                   </Text>
                 </TouchableOpacity>
@@ -1389,9 +1487,21 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                         status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
                         uuid: r.uuid || `slot-${r.slot_index}`,
                       }));
+
+                      // Add template polygons for visual alignment debugging
+                      const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
+                        points: tp,
+                        color: 'rgba(0, 255, 255, 0.6)', // Cyan for template
+                        status: 'template' as any,
+                        label: `T${idx + 1}`,
+                        uuid: `template-${idx}`,
+                      }));
+
+                      const allPolygons = [...polygons, ...templatePolys];
+
                       return (
                         <PolygonOverlay
-                          polygons={polygons}
+                          polygons={allPolygons}
                           imageWidth={finalDims.width}
                           imageHeight={finalDims.height}
                           displayedLayout={zoomLayout}
@@ -1414,74 +1524,78 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#fff',
-    borderRadius: 12,
-    margin: 16,
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-    // Remove maxHeight and overflow constraints - let parent page handle scrolling
+    borderRadius: 0,
+    margin: 0,
+    marginBottom: 0,
+    // Remove shadow for cleaner look
   },
   cardHeader: {
-    backgroundColor: '#F3E8FF',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E9D5FF',
+    backgroundColor: 'transparent',
+    padding: 0,
+    borderBottomWidth: 0,
+    marginBottom: 24,
   },
   cardTitle: {
-    fontSize: 18,
+    fontSize: 24,
     fontWeight: '700',
-    color: '#9333EA',
+    color: '#18181b',
+    lineHeight: 32,
   },
   cardBody: {
-    padding: 16,
-    paddingBottom: 20, // Padding at bottom
+    padding: 24,
+    paddingBottom: 20,
   },
   formGroup: {
-    marginBottom: 16,
+    marginBottom: 24,
   },
   label: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
+    fontWeight: '500',
+    color: '#18181b',
     marginBottom: 8,
+    lineHeight: 20,
   },
   input: {
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#fff',
     paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    fontSize: 16,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-  },
-  levelButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  levelButton: {
-    flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: '#f5f5f5',
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    alignItems: 'center',
-  },
-  levelButtonSelected: {
-    backgroundColor: '#9333EA',
-    borderColor: '#9333EA',
-  },
-  levelButtonText: {
+    paddingHorizontal: 12,
+    borderRadius: 6,
     fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    height: 40,
+    color: '#18181b',
   },
-  levelButtonTextSelected: {
-    color: '#fff',
+  levelToggleContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    borderRadius: 8,
+    padding: 2,
+    gap: 2,
+  },
+  levelToggleButton: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 40,
+  },
+  levelToggleButtonSelected: {
+    backgroundColor: '#f4f4f5',
+  },
+  levelToggleButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#18181b',
+    lineHeight: 20,
+  },
+  levelToggleButtonTextSelected: {
+    color: '#18181b',
   },
   resolutionSelector: {
     flexDirection: 'row',
@@ -1500,8 +1614,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   resolutionButtonSelected: {
-    backgroundColor: '#9333EA',
-    borderColor: '#9333EA',
+    backgroundColor: '#14b8a6',
+    borderColor: '#14b8a6',
   },
   resolutionButtonText: {
     fontSize: 12,
@@ -1517,18 +1631,99 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     marginTop: 4,
   },
-  imagePickerButton: {
-    backgroundColor: '#9333EA',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+  imageSourceToggleContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
     borderRadius: 8,
-    alignItems: 'center',
-    marginBottom: 12,
+    padding: 2,
+    gap: 2,
   },
-  imagePickerButtonText: {
-    color: '#fff',
+  imageSourceToggleButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    backgroundColor: 'transparent',
+    height: 40,
+  },
+  imageSourceToggleButtonSelected: {
+    backgroundColor: '#f4f4f5',
+  },
+  imageSourceIcon: {
     fontSize: 16,
-    fontWeight: '600',
+  },
+  imageSourceToggleButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#18181b',
+    lineHeight: 20,
+  },
+  imageSourceToggleButtonTextSelected: {
+    color: '#18181b',
+  },
+  imagePreviewContainer: {
+    width: '100%',
+    gap: 12,
+  },
+  imageViewer: {
+    width: '100%',
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#000', // Black background for letterboxing
+    borderWidth: 1,
+    borderColor: '#1f5bff',
+    position: 'relative',
+    minHeight: 200, // Minimum height if no image
+  },
+  emptyImagePlaceholder: {
+    width: '100%',
+    height: 285,
+    backgroundColor: '#fafafa',
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  emptyImagePlaceholderText: {
+    fontSize: 14,
+    color: '#64748b',
+    fontWeight: '500',
+  },
+  dashedBorderOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    pointerEvents: 'none',
+  },
+  validateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#14b8a6',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 9999,
+    width: '100%',
+    height: 36,
+    opacity: 0.6,
+  },
+  validateButtonIcon: {
+    fontSize: 16,
+    color: '#fafafa',
+  },
+  validateButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#fafafa',
+    lineHeight: 20,
   },
   imagePreview: {
     alignItems: 'center',
@@ -1578,7 +1773,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   polygonCount: {
-    color: '#9333EA',
+    color: '#14b8a6',
     fontWeight: '600',
   },
   imageName: {
@@ -1610,10 +1805,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   buttonPrimary: {
-    backgroundColor: '#9333EA',
+    backgroundColor: '#14b8a6',
   },
   buttonSuccess: {
-    backgroundColor: '#10b981',
+    backgroundColor: '#14b8a6',
   },
   buttonDisabled: {
     opacity: 0.5,
@@ -1668,7 +1863,7 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 12,
     fontSize: 14,
-    color: '#9333EA',
+    color: '#14b8a6',
     fontWeight: '600',
   },
   errorContainer: {
@@ -1717,7 +1912,7 @@ const styles = StyleSheet.create({
   slotIndex: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#9333EA',
+    color: '#14b8a6',
     minWidth: 60,
   },
   statusBadge: {
@@ -1751,7 +1946,7 @@ const styles = StyleSheet.create({
   },
   simScoreLabel: {
     fontWeight: '600',
-    color: '#9333EA',
+    color: '#14b8a6',
   },
   featureType: {
     backgroundColor: '#f3e8ff',
@@ -1992,24 +2187,51 @@ const styles = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     fontSize: 11,
   },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+  },
+  toggleLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#18181b',
+    lineHeight: 20,
+  },
   bunkerToggle: {
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 8,
     backgroundColor: '#fff',
-    borderWidth: 2,
-    borderColor: '#3b82f6',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
     alignItems: 'center',
-    marginBottom: 12,
   },
   bunkerToggleActive: {
-    backgroundColor: '#eff6ff',
-    borderColor: '#2563eb',
+    backgroundColor: '#f4f4f5',
+    borderColor: '#14b8a6',
   },
   bunkerToggleText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#1d4ed8',
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#18181b',
+    lineHeight: 20,
+  },
+  cloudValidationButton: {
+    width: '100%',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#14b8a6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cloudValidationButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#fafafa',
+    lineHeight: 20,
   },
   syncSection: {
     backgroundColor: '#f3f4f6',
