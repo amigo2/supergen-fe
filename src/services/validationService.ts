@@ -277,8 +277,11 @@ export class ValidationService {
       let validationResults: any = null;
 
       console.log('🔵 [ValidationService] Raw response type:', typeof response);
-      console.log('🔵 [ValidationService] Raw response (first 1000 chars):',
-        typeof response === 'string' ? response.substring(0, 1000) : JSON.stringify(response).substring(0, 1000));
+      const responsePreview = typeof response === 'string' 
+        ? response.substring(0, 1000) 
+        : JSON.stringify(response).substring(0, 1000);
+      console.log('🔵 [ValidationService] Raw response (first 1000 chars):', responsePreview);
+      console.log('🔵 [ValidationService] Raw response length:', typeof response === 'string' ? response.length : 'N/A');
 
       // Extract image dimensions from response (if provided by backend)
       let imageDimensions: { width: number; height: number } | null = null;
@@ -288,10 +291,12 @@ export class ValidationService {
         // Response is a string (streaming format from /compat endpoint)
         // Format: "0:10\n1:10\n...\n10:10\nIMAGE_DIMENSIONS:width:height\n[{...results array...}]\n"
         const rawLines = (response as string).split('\n');
-        console.log('🔵 [ValidationService] Total raw lines:', (response as string).length);
+        console.log('🔵 [ValidationService] Total raw lines (split by \\n):', rawLines.length);
+        console.log('🔵 [ValidationService] Response string length:', (response as string).length);
 
         const lines = rawLines.filter(line => line.trim());
         console.log('🔵 [ValidationService] Filtered non-empty lines:', lines.length);
+        console.log('🔵 [ValidationService] All lines:', lines.map(l => l.substring(0, 100)));
 
         // Extract image dimensions from metadata line
         for (const line of lines) {
@@ -386,7 +391,20 @@ export class ValidationService {
 
       if (!validationResults) {
         console.error('🔴 [ValidationService] No validation results found in response');
+        console.error('🔴 [ValidationService] Response type:', typeof response);
+        console.error('🔴 [ValidationService] Response length:', typeof response === 'string' ? response.length : 'N/A');
         console.error('🔴 [ValidationService] Full response:', response);
+        
+        // Check if we only got progress lines (backend might have failed silently)
+        if (typeof response === 'string') {
+          const lines = response.split('\n').filter(l => l.trim());
+          const onlyProgress = lines.every(line => /^\d+:\d+$/.test(line.trim()));
+          if (onlyProgress && lines.length > 0) {
+            console.error('🔴 [ValidationService] Backend only returned progress lines, no JSON results. This suggests the backend failed after starting validation.');
+            throw new Error('Backend validation failed silently. Only progress updates were received, but no results. This may indicate a backend error on the second inference. Check backend logs.');
+          }
+        }
+        
         throw new Error('No validation results returned from server. Check console for response details.');
       }
 

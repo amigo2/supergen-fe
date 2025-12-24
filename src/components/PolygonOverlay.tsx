@@ -34,13 +34,20 @@ export default function PolygonOverlay({
   displayedLayout, // Optional: actual displayed image layout (for resizeMode="contain")
 }: PolygonOverlayProps) {
   // Always render if showGuideFrame is true, even without polygons
-  if (!imageWidth || !imageHeight) {
+  if (!imageWidth || !imageHeight || imageWidth <= 0 || imageHeight <= 0) {
+    console.warn('⚠️ [PolygonOverlay] Invalid image dimensions:', { imageWidth, imageHeight });
     return null;
   }
 
   // If no polygons but guide frame is requested, still render SVG with just guide frame
   if ((!polygons || polygons.length === 0) && !showGuideFrame) {
     return null;
+  }
+
+  // Ensure displayedLayout is valid if provided
+  if (displayedLayout && (displayedLayout.width <= 0 || displayedLayout.height <= 0)) {
+    console.warn('⚠️ [PolygonOverlay] Invalid displayedLayout:', displayedLayout);
+    // Don't return null - use fallback layout instead
   }
 
   // Convert normalized polygon points to pixel coordinates
@@ -53,38 +60,6 @@ export default function PolygonOverlay({
         return `${pixelX},${pixelY}`;
       })
       .join(' ');
-
-    // Debug: Log first polygon's coordinates
-    if (polygon === polygons[0] && polygons.length > 0) {
-      const firstPointNorm = polygon.points[0];
-      const firstPointPixel = [firstPointNorm[0] * imageWidth, firstPointNorm[1] * imageHeight];
-      const lastPointNorm = polygon.points[polygon.points.length - 1];
-      const lastPointPixel = [lastPointNorm[0] * imageWidth, lastPointNorm[1] * imageHeight];
-
-      // Calculate polygon bounds
-      const minX = Math.min(...polygon.points.map(p => p[0]));
-      const maxX = Math.max(...polygon.points.map(p => p[0]));
-      const minY = Math.min(...polygon.points.map(p => p[1]));
-      const maxY = Math.max(...polygon.points.map(p => p[1]));
-
-      console.log('🔍 [PolygonOverlay] First polygon analysis:', {
-        pointCount: polygon.points.length,
-        normalizedBounds: { minX, maxX, minY, maxY },
-        pixelBounds: {
-          minX: minX * imageWidth,
-          maxX: maxX * imageWidth,
-          minY: minY * imageHeight,
-          maxY: maxY * imageHeight,
-        },
-        pixelSize: {
-          width: (maxX - minX) * imageWidth,
-          height: (maxY - minY) * imageHeight,
-        },
-        firstPoint: { normalized: firstPointNorm, pixel: firstPointPixel },
-        lastPoint: { normalized: lastPointNorm, pixel: lastPointPixel },
-        imageDimensions: { width: imageWidth, height: imageHeight },
-      });
-    }
 
     return points;
   };
@@ -239,15 +214,8 @@ export default function PolygonOverlay({
             const polyStrokeWidth = Math.max(2, imageWidth * 0.0015);
 
             // Calculate centroid for label placement
-            let centerX = 0, centerY = 0;
-            if (polygon.points.length > 0) {
-              polygon.points.forEach(([x, y]) => {
-                centerX += x;
-                centerY += y;
-              });
-              centerX = (centerX / polygon.points.length) * imageWidth;
-              centerY = (centerY / polygon.points.length) * imageHeight;
-            }
+            const centerX = (polygon.points.reduce((sum, p) => sum + p[0], 0) / polygon.points.length) * imageWidth;
+            const centerY = (polygon.points.reduce((sum, p) => sum + p[1], 0) / polygon.points.length) * imageHeight;
 
             return (
               <G key={`${polygon.uuid || 'poly'}-${index}`}>

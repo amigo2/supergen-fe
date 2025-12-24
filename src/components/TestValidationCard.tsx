@@ -15,6 +15,7 @@ import {
   Modal,
   ScrollView,
   Switch,
+  Dimensions,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -88,6 +89,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const [actualTestResolution, setActualTestResolution] = useState<{ width: number; height: number } | null>(null);
   const [showRawResults, setShowRawResults] = useState(false);
   const [bunkerMode, setBunkerMode] = useState(false);
+  const [inferenceTime, setInferenceTime] = useState<number | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [imageSource, setImageSource] = useState<'gallery' | 'camera'>('gallery');
   const [syncedTemplate, setSyncedTemplate] = useState<{
@@ -110,12 +112,31 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const router = useRouter();
   const reduxImageUri = useAppSelector((state) => state.validation.imageUri);
   const isValidationRunningRef = React.useRef<boolean>(false);
+  const lastValidatedImageRef = React.useRef<string | null>(null);
+
+  // Manual reset function in case state gets stuck
+  const resetValidationState = React.useCallback(() => {
+    console.log('🔄 [TestValidationCard] Manually resetting validation state');
+    isValidationRunningRef.current = false;
+    setIsProcessing(false);
+    setValidationError(null);
+  }, []);
 
   const handleImagePress = () => {
     if (imageUri) {
+      // Reset zoom layout when opening modal to ensure proper centering
+      setZoomLayout(null);
       setIsZoomed(true);
     }
   };
+
+  // Recalculate zoom layout when validation results change or modal opens
+  React.useEffect(() => {
+    if (isZoomed && imageUri) {
+      // Force recalculation when modal is visible and we have results
+      setZoomLayout(null);
+    }
+  }, [isZoomed, validationResults?.image_dimensions, imageDimensions]);
 
   // Timer Effect
   React.useEffect(() => {
@@ -146,6 +167,11 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       setValidationResults(null);
       setValidationError(null);
       setActualTestResolution(null);
+      // Reset layout calculations for new image
+      setDisplayedImageLayout(null);
+      setZoomLayout(null);
+      // Clear last validated image reference when syncing new image
+      lastValidatedImageRef.current = null;
 
       // Get dimensions for the new image
       Image.getSize(reduxImageUri, (width, height) => {
@@ -224,6 +250,9 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         setValidationError(null);
         setActualTestResolution(null);
         setImageSource('gallery');
+        // Reset layout calculations for new image
+        setDisplayedImageLayout(null);
+        setZoomLayout(null);
       }
     } catch (error) {
       console.error('Error picking image:', error);
@@ -348,7 +377,10 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const runValidation = async () => {
     // Guard against multiple simultaneous calls
     if (isValidationRunningRef.current || isProcessing) {
-      console.warn('⚠️ [TestValidationCard] Validation already running, ignoring duplicate call');
+      console.warn('⚠️ [TestValidationCard] Validation already running, ignoring duplicate call', {
+        isValidationRunningRef: isValidationRunningRef.current,
+        isProcessing: isProcessing,
+      });
       return;
     }
 
@@ -361,13 +393,74 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       return;
     }
 
+    // Check if we're trying to validate the same image again
+    if (lastValidatedImageRef.current === selectedImage && validationResults) {
+      // Use a promise-based alert to handle user choice
+      const shouldProceed = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          'Re-validate Image?',
+          'This image has already been validated. Re-validating the same image may cause backend issues. Please select a new image for best results.',
+          [
+            {
+              text: 'Cancel',
+              style: 'cancel',
+              onPress: () => resolve(false),
+            },
+            {
+              text: 'Select New Image',
+              style: 'default',
+              onPress: () => {
+                // Clear current image to force user to select a new one
+                setSelectedImage(null);
+                setImageUri(null);
+                setValidationResults(null);
+                lastValidatedImageRef.current = null;
+                resolve(false);
+              },
+            },
+            {
+              text: 'Re-validate Anyway',
+              style: 'destructive',
+              onPress: () => {
+                // Clear previous results and allow re-validation
+                setValidationResults(null);
+                setValidationError(null);
+                resolve(true);
+              },
+            },
+          ],
+          {
+            cancelable: true,
+            onDismiss: () => resolve(false),
+          }
+        );
+      });
+
+      // If user chose to select new image, cancel, or dismissed, don't proceed
+      if (!shouldProceed) {
+        return;
+      }
+      // If user chose to re-validate, continue below
+    }
+
     // Set guard immediately to prevent duplicate calls
     isValidationRunningRef.current = true;
-    console.log('✅ [TestValidationCard] Starting validation...');
+    const startTime = Date.now();
+    console.log('✅ [TestValidationCard] Starting validation...', {
+      trayType,
+      level,
+      hasImage: !!selectedImage,
+      useSuperGen,
+      imageUri: selectedImage?.substring(0, 50) + '...',
+    });
     setIsProcessing(true);
     setValidationError(null);
     setValidationResults(null);
     setProgress('0:00'); // Start at 0:00
+    setInferenceTime(null);
+    
+    // Track which image we're validating
+    lastValidatedImageRef.current = selectedImage;
 
     try {
       // Get auth token
@@ -406,15 +499,25 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         }
       });
 
+      const endTime = Date.now();
+      const elapsedMs = endTime - startTime;
+      const elapsedSeconds = (elapsedMs / 1000).toFixed(2);
+      setInferenceTime(elapsedMs);
+
       console.log('✅ [TestValidationCard] Validation complete:', {
         detected: response.validation_results.detected_instruments?.length || 0,
         missing: response.validation_results.missing_instruments?.length || 0,
+        inferenceTime: `${elapsedSeconds}s`,
       });
 
       setValidationResults(response.validation_results);
       setProgress('10:10');
-      setIsProcessing(false);
-      isValidationRunningRef.current = false;
+      
+      // Reset zoom layout when new results arrive to ensure proper centering
+      if (isZoomed) {
+        setZoomLayout(null);
+      }
+      // State will be reset in finally block
     } catch (error: any) {
       console.error('🔴 [TestValidationCard] Validation error:', error);
 
@@ -435,7 +538,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
           ]
         );
         setValidationError('Session expired. Please log in again.');
-        return;
+        // Don't return here - let finally block clean up state
       }
 
       // Create a more detailed error message
@@ -452,8 +555,11 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
       setValidationError(errorMessage);
       Alert.alert('Validation Error', errorMessage);
+    } finally {
+      // ALWAYS reset state, even if there was an error
       setIsProcessing(false);
       isValidationRunningRef.current = false; // Clear guard
+      console.log('✅ [TestValidationCard] Validation state reset (guard cleared)');
     }
   };
 
@@ -1260,6 +1366,11 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
               <Text style={styles.resultSummaryText}>
                 <Text style={styles.resultSummaryLabel}>Status:</Text> Completed
               </Text>
+              {inferenceTime !== null && (
+                <Text style={styles.resultSummaryText}>
+                  <Text style={styles.resultSummaryLabel}>Inference Time:</Text> {(inferenceTime / 1000).toFixed(2)}s
+                </Text>
+              )}
               {actualTestResolution && (
                 <Text style={styles.resultSummaryText}>
                   <Text style={styles.resultSummaryLabel}>Test Resolution:</Text> {actualTestResolution.width}×{actualTestResolution.height}
@@ -1440,22 +1551,25 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
               // Use results dimensions if available, else fallback to selected image dims
               const finalImageDims = validationResults?.image_dimensions || imageDimensions;
 
-              if (finalImageDims && layoutWidth > 0 && layoutHeight > 0) {
+              if (finalImageDims && layoutWidth > 0 && layoutHeight > 0 && finalImageDims.width > 0 && finalImageDims.height > 0) {
                 const imgAspect = finalImageDims.width / finalImageDims.height;
                 const containerAspect = layoutWidth / layoutHeight;
 
                 let displayedWidth, displayedHeight, offsetX = 0, offsetY = 0;
 
                 if (imgAspect > containerAspect) {
+                  // Image is wider - fit to container width, center vertically
                   displayedWidth = layoutWidth;
                   displayedHeight = layoutWidth / imgAspect;
                   offsetY = (layoutHeight - displayedHeight) / 2;
                 } else {
+                  // Image is taller - fit to container height, center horizontally
                   displayedHeight = layoutHeight;
                   displayedWidth = layoutHeight * imgAspect;
                   offsetX = (layoutWidth - displayedWidth) / 2;
                 }
 
+                // Always update to ensure centering is correct
                 setZoomLayout({ x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight });
               }
             }}
@@ -1465,53 +1579,85 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
               minimumZoomScale={1}
               showsHorizontalScrollIndicator={false}
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ width: '100%', height: '100%' }}
+              contentContainerStyle={styles.scrollViewContent}
               centerContent={true}
             >
               {imageUri && (
-                <>
+                <View style={styles.modalImageContainer}>
                   <Image
                     source={imageUri ? { uri: imageUri } : undefined}
                     style={styles.modalImage}
                     resizeMode="contain"
                   />
 
-                  {validationResults && zoomLayout && (
-                    (() => {
-                      const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
-                      // Ensure raw_results is an array
-                      const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
+                  {validationResults && (() => {
+                    const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
+                    // Ensure raw_results is an array
+                    const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
 
-                      const polygons = rawResults.map(r => ({
-                        points: r.normalised_polygon || [],
-                        status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
-                        uuid: r.uuid || `slot-${r.slot_index}`,
-                      }));
+                    const polygons = rawResults.map(r => ({
+                      points: r.normalised_polygon || [],
+                      status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
+                      uuid: r.uuid || `slot-${r.slot_index}`,
+                    }));
 
-                      // Add template polygons for visual alignment debugging
-                      const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
-                        points: tp,
-                        color: 'rgba(0, 255, 255, 0.6)', // Cyan for template
-                        status: 'template' as any,
-                        label: `T${idx + 1}`,
-                        uuid: `template-${idx}`,
-                      }));
+                    // Add template polygons for visual alignment debugging
+                    const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
+                      points: tp,
+                      color: 'rgba(0, 255, 255, 0.6)', // Cyan for template
+                      status: 'template' as any,
+                      label: `T${idx + 1}`,
+                      uuid: `template-${idx}`,
+                    }));
 
-                      const allPolygons = [...polygons, ...templatePolys];
+                    const allPolygons = [...polygons, ...templatePolys];
 
-                      return (
-                        <PolygonOverlay
-                          polygons={allPolygons}
-                          imageWidth={finalDims.width}
-                          imageHeight={finalDims.height}
-                          displayedLayout={zoomLayout}
-                          containerStyle={styles.polygonOverlay}
-                          showGuideFrame={true}
-                        />
-                      );
-                    })()
-                  )}
-                </>
+                    // Use zoomLayout if available, otherwise calculate a default layout
+                    let overlayLayout = zoomLayout;
+                    if (!overlayLayout && finalDims.width > 0 && finalDims.height > 0) {
+                      // Calculate a default layout based on container (will be updated by onLayout)
+                      // This ensures the overlay renders even before onLayout fires
+                      const containerWidth = Dimensions.get('window').width;
+                      const containerHeight = Dimensions.get('window').height;
+                      const imgAspect = finalDims.width / finalDims.height;
+                      const containerAspect = containerWidth / containerHeight;
+
+                      let displayedWidth, displayedHeight, offsetX = 0, offsetY = 0;
+
+                      if (imgAspect > containerAspect) {
+                        displayedWidth = containerWidth;
+                        displayedHeight = containerWidth / imgAspect;
+                        offsetY = (containerHeight - displayedHeight) / 2;
+                      } else {
+                        displayedHeight = containerHeight;
+                        displayedWidth = containerHeight * imgAspect;
+                        offsetX = (containerWidth - displayedWidth) / 2;
+                      }
+
+                      overlayLayout = { x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight };
+                    }
+
+                    // Always render overlay if we have validation results, even without zoomLayout
+                    // The guide frame should always show when showGuideFrame is true
+                    if (!overlayLayout && finalDims.width > 0 && finalDims.height > 0) {
+                      // Fallback: use full container if no layout calculated yet
+                      const containerWidth = Dimensions.get('window').width;
+                      const containerHeight = Dimensions.get('window').height;
+                      overlayLayout = { x: 0, y: 0, width: containerWidth, height: containerHeight };
+                    }
+
+                    return overlayLayout && finalDims.width > 0 && finalDims.height > 0 ? (
+                      <PolygonOverlay
+                        polygons={allPolygons}
+                        imageWidth={finalDims.width}
+                        imageHeight={finalDims.height}
+                        displayedLayout={overlayLayout}
+                        containerStyle={styles.polygonOverlay}
+                        showGuideFrame={true}
+                      />
+                    ) : null;
+                  })()}
+                </View>
               )}
             </ScrollView>
           </View>
@@ -2158,9 +2304,24 @@ const styles = StyleSheet.create({
     height: '100%',
     flex: 1,
   },
+  scrollViewContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    minWidth: '100%',
+    minHeight: '100%',
+  },
+  modalImageContainer: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   modalImage: {
     width: '100%',
     height: '100%',
+    maxWidth: '100%',
+    maxHeight: '100%',
   },
   modalCloseButton: {
     position: 'absolute',

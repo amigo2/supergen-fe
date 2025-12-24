@@ -15,21 +15,15 @@ if (Platform.OS !== 'web') {
     try {
         console.log('🔄 [OnnxService] Attempting to require onnxruntime-react-native...');
         const onnx = require('onnxruntime-react-native');
-        if (onnx) {
-            console.log('✅ [OnnxService] Module required. Keys:', Object.keys(onnx));
-            InferenceSession = onnx.InferenceSession;
-            Tensor = onnx.Tensor;
-            console.log('✅ [OnnxService] InferenceSession:', !!InferenceSession, 'Tensor:', !!Tensor);
-        } else {
-            console.warn('⚠️ [OnnxService] onnxruntime-react-native returned null/undefined');
-        }
-    } catch (e: any) {
-        // Silencing 'install of null' which is a known native linking issue
-        if (e?.message?.includes('install')) {
-            console.warn('⚠️ [OnnxService] Native ONNX linking issue detected (install of null). On-device inference disabled.');
-        } else {
-            console.error('🔴 [OnnxService] Native ONNX load failed:', e);
-        }
+        console.log('✅ [OnnxService] Module required. Keys:', Object.keys(onnx));
+        InferenceSession = onnx.InferenceSession;
+        Tensor = onnx.Tensor;
+        console.log('✅ [OnnxService] InferenceSession:', !!InferenceSession, 'Tensor:', !!Tensor);
+    } catch (e) {
+        console.error('🔴 [OnnxService] Native ONNX dependency load failed:', e);
+        console.warn('⚠️ [OnnxService] On-device inference unavailable. This is expected in Expo Go.');
+        console.warn('⚠️ [OnnxService] Use "npx expo run:ios" or "npx expo run:android" for development builds.');
+        console.warn('⚠️ [OnnxService] Cloud inference will still work normally.');
     }
 }
 
