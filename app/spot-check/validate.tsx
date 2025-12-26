@@ -509,9 +509,9 @@ export default function ValidateScreen() {
           {
             text: 'OK',
             onPress: () => {
-              // Clear validation state and go back to tray selection
+              // Clear validation state and go back to trays tab
               dispatch(clearValidation());
-              router.push('/spot-check/tray-selection');
+              router.push('/(tabs)/trays');
             },
           },
         ]
@@ -1331,8 +1331,8 @@ const styles = StyleSheet.create({
     borderColor: '#ddd',
   },
   slotStatusButtonActive: {
-    backgroundColor: '#9333EA',
-    borderColor: '#9333EA',
+    backgroundColor: '#14b8a6',
+    borderColor: '#14b8a6',
   },
   slotStatusButtonText: {
     fontSize: 14,

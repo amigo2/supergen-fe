@@ -15,8 +15,8 @@ export default function Index() {
     const checkAuth = async () => {
       // Don't check if we're already authenticated and have a user
       if (isAuthenticated && user && selectedClient) {
-        console.log('🔵 [Index] Already authenticated, redirecting to tray-selection');
-        router.replace('/spot-check/tray-selection');
+        console.log('🔵 [Index] Already authenticated, redirecting to trays');
+        router.replace('/(tabs)/trays');
         return;
       }
 
@@ -26,8 +26,8 @@ export default function Index() {
         if (stored && stored.user && stored.client) {
           console.log('🔵 [Index] Found stored tokens, restoring session');
           dispatch(loginSuccess({ user: stored.user, tokens: stored.tokens }));
-          // Redirect directly to tray selection (Spot Check workflow)
-          router.replace('/spot-check/tray-selection');
+          // Redirect to trays tab (home)
+          router.replace('/(tabs)/trays');
         } else {
           console.log('🔵 [Index] No stored tokens, redirecting to client-selection');
           router.replace('/client-selection');
@@ -45,8 +45,8 @@ export default function Index() {
     if (!isAuthenticated || !user || !selectedClient) {
       checkAuth();
     } else {
-      // Already authenticated, redirect to tray selection
-      router.replace('/spot-check/tray-selection');
+      // Already authenticated, redirect to trays tab (home)
+      router.replace('/(tabs)/trays');
     }
   }, [isAuthenticated, user, selectedClient, router, dispatch]);
 

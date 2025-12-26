@@ -19,6 +19,7 @@ export default function TestValidationScreen() {
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => router.back()}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Text style={styles.backButtonText}>← Back</Text>
         </TouchableOpacity>
@@ -46,21 +47,26 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 16,
+    paddingLeft: 16,
+    paddingRight: 24,
     paddingVertical: 12,
-    borderBottomWidth: 0,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e4e4e7',
     backgroundColor: '#fff',
-    height: 48,
+    minHeight: 56,
   },
   backButton: {
     paddingVertical: 8,
-    paddingHorizontal: 12,
-    marginRight: 12,
+    paddingHorizontal: 8,
+    marginRight: 8,
+    minWidth: 60,
   },
   backButtonText: {
     fontSize: 16,
     fontWeight: '600',
     color: '#14b8a6',
+    fontFamily: 'Inter',
   },
   headerTitleContainer: {
     flex: 1,
@@ -70,6 +76,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#18181b',
     lineHeight: 32,
+    fontFamily: 'Inter',
   },
   scrollView: {
     flex: 1,

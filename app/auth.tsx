@@ -311,15 +311,15 @@ export default function AuthCallback() {
         // Small delay to ensure everything is ready before redirect
         await new Promise(resolve => setTimeout(resolve, 300));
         
-        // Redirect directly to tray selection (Spot Check workflow)
+        // Redirect to trays tab (home)
         setTimeout(() => {
           try {
-            router.replace('/spot-check/tray-selection');
+            router.replace('/(tabs)/trays');
           } catch (navError) {
             console.error('🔴 [Auth] Navigation error:', navError);
             // Fallback: try using window.location for web
             if (Platform.OS === 'web' && typeof window !== 'undefined') {
-              window.location.href = '/spot-check/tray-selection';
+              window.location.href = '/(tabs)/trays';
             }
           }
         }, 100);

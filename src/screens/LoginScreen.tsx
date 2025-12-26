@@ -58,7 +58,7 @@ export default function LoginScreen() {
       const result = await authService.login(selectedClient);
       console.log('🔵 [LoginScreen] Login successful');
       dispatch(loginSuccess(result));
-      router.replace('/home');
+      router.replace('/(tabs)/trays');
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Login failed';
       console.error('🔴 [LoginScreen] Login failed:', errorMessage);
@@ -105,6 +105,13 @@ export default function LoginScreen() {
           <View style={styles.titleSection}>
             <Text style={styles.title}>Sign in</Text>
             <Text style={styles.subtitle}>Sign in with your corporate ID</Text>
+            
+            {/* Testing Notice */}
+            <View style={styles.testingNotice}>
+              <Text style={styles.testingNoticeText}>
+                This is for testing purposes. Please click "Enter ID" without adding any data.
+              </Text>
+            </View>
             
             {/* Enter ID Button (SSO) - This is the main login button */}
             <TouchableOpacity 
@@ -156,6 +163,22 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: '#71717a',
     fontFamily: 'Inter',
+  },
+  testingNotice: {
+    backgroundColor: '#fef3c7',
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+    borderRadius: 8,
+    padding: 12,
+    marginTop: 8,
+  },
+  testingNoticeText: {
+    fontSize: 13,
+    fontWeight: '400',
+    lineHeight: 18,
+    color: '#92400e',
+    fontFamily: 'Inter',
+    textAlign: 'center',
   },
   enterIdButton: {
     backgroundColor: '#14b8a6',

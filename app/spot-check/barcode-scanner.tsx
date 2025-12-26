@@ -197,7 +197,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     borderWidth: 2,
-    borderColor: '#9333EA',
+    borderColor: '#14b8a6',
     borderRadius: 12,
     backgroundColor: 'transparent',
   },
@@ -234,7 +234,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   scanAgainButtonText: {
-    color: '#9333EA',
+    color: '#14b8a6',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -269,7 +269,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   permissionButton: {
-    backgroundColor: '#9333EA',
+    backgroundColor: '#14b8a6',
     paddingVertical: 12,
     paddingHorizontal: 24,
     borderRadius: 8,

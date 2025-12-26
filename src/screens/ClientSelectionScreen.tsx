@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView } from 'react-native';
 import { useAppDispatch } from '../hooks/useAppDispatch';
 import { useAppSelector } from '../hooks/useAppSelector';
 import { setClient, enableOverride } from '../stores/authSlice';
@@ -10,6 +9,7 @@ import { authService } from '../services/authService';
 import { loginSuccess } from '../stores/authSlice';
 import LoadingScreen from '../components/LoadingScreen';
 import ScalpelLogo from '../components/ScalpelLogo';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function ClientSelectionScreen() {
   const dispatch = useAppDispatch();
@@ -24,9 +24,9 @@ export default function ClientSelectionScreen() {
     const checkExistingAuth = async () => {
       // If already authenticated in Redux with client, redirect immediately
       if (isAuthenticated && user && currentClient) {
-        console.log('🔵 [ClientSelection] Already authenticated, redirecting to tray-selection');
+        console.log('🔵 [ClientSelection] Already authenticated, redirecting to trays');
         if (mounted) {
-          router.replace('/spot-check/tray-selection');
+          router.replace('/(tabs)/trays');
         }
         return;
       }
@@ -41,7 +41,7 @@ export default function ClientSelectionScreen() {
           // Small delay to ensure Redux state is updated
           setTimeout(() => {
             if (mounted) {
-              router.replace('/spot-check/tray-selection');
+              router.replace('/(tabs)/trays');
             }
           }, 100);
         } else if (mounted) {
@@ -65,15 +65,15 @@ export default function ClientSelectionScreen() {
   // If already authenticated, redirect (but don't check again)
   useEffect(() => {
     if (isAuthenticated && user && currentClient && !isCheckingAuth) {
-      router.replace('/spot-check/tray-selection');
+      router.replace('/(tabs)/trays');
     }
   }, [isAuthenticated, user, currentClient, isCheckingAuth, router]);
 
   const handleClientSelect = async (client: Client) => {
-    // If user is already authenticated with the same client, go directly to tray selection
+    // If user is already authenticated with the same client, go directly to trays
     if (isAuthenticated && user && currentClient === client) {
-      console.log('🔵 [ClientSelection] Already authenticated with this client, redirecting to tray-selection');
-      router.replace('/spot-check/tray-selection');
+      console.log('🔵 [ClientSelection] Already authenticated with this client, redirecting to trays');
+      router.replace('/(tabs)/trays');
       return;
     }
 
@@ -95,7 +95,7 @@ export default function ClientSelectionScreen() {
   const handleOverride = (client: Client) => {
     console.log('🔵 [ClientSelection] Enabling override mode for client:', client);
     dispatch(enableOverride({ client }));
-    router.replace('/spot-check/tray-selection');
+    router.replace('/(tabs)/trays');
   };
 
   // Show loading while checking auth
@@ -104,178 +104,143 @@ export default function ClientSelectionScreen() {
   }
 
   return (
-    <LinearGradient
-      colors={['#9333EA', '#EC4899']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.container}
-    >
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.content}>
-        <ScalpelLogo size={200} />
-        <View style={styles.welcomeContainer}>
-          <Text style={styles.welcomeText}>Welcome</Text>
-          <Text style={styles.welcomeText}>to</Text>
-          <Text style={styles.welcomeText}>Scalpel AI</Text>
+        {/* Logo Section */}
+        <View style={styles.logoContainer}>
+          <ScalpelLogo size={120} />
         </View>
-        <Text style={styles.subtitle}>Choose your organization to continue</Text>
-        <Text style={styles.noteText}>Only Mayo is currently available</Text>
-        
-        <View style={styles.buttonContainer}>
+
+        {/* Welcome Section */}
+        <View style={styles.welcomeSection}>
+          <Text style={styles.welcomeTitle}>Welcome to Scalpel AI</Text>
+          <Text style={styles.welcomeSubtitle}>Choose your organization to continue</Text>
+        </View>
+
+        {/* Client Selection Cards */}
+        <View style={styles.cardsContainer}>
           <TouchableOpacity
-            style={styles.button}
+            style={styles.clientCard}
             onPress={() => handleClientSelect('mayo')}
+            activeOpacity={0.7}
           >
-            <Text style={styles.buttonText}>Mayo</Text>
+            <View style={styles.cardContent}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.cardTitle}>Mayo</Text>
+                <Ionicons name="chevron-forward" size={20} color="#18181b" />
+              </View>
+              <Text style={styles.cardDescription}>Mayo Clinic Organization</Text>
+            </View>
           </TouchableOpacity>
-          
+
           <TouchableOpacity
-            style={styles.button}
+            style={styles.clientCard}
             onPress={() => handleClientSelect('gmlx')}
+            activeOpacity={0.7}
           >
-            <Text style={styles.buttonText}>GMLX</Text>
+            <View style={styles.cardContent}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.cardTitle}>GMLX</Text>
+                <Ionicons name="chevron-forward" size={20} color="#18181b" />
+              </View>
+              <Text style={styles.cardDescription}>GMLX Organization</Text>
+            </View>
           </TouchableOpacity>
         </View>
 
-        {/* Development Mode - Override Authentication */}
-        {/* Commented out - not visible in production */}
-        {/*
-        <View style={styles.overrideContainer}>
-          <Text style={styles.overrideTitle}>Development Mode</Text>
-          <Text style={styles.overrideSubtitle}>Bypass authentication for testing</Text>
-          <View style={styles.overrideButtonContainer}>
-            <TouchableOpacity
-              style={styles.overrideButton}
-              onPress={() => handleOverride('mayo')}
-            >
-              <Text style={styles.overrideButtonText}>Override: Mayo</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity
-              style={styles.overrideButton}
-              onPress={() => handleOverride('gmlx')}
-            >
-              <Text style={styles.overrideButtonText}>Override: GMLX</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-        */}
+        {/* Note */}
+        <Text style={styles.noteText}>Only Mayo is currently available</Text>
       </View>
-    </LinearGradient>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#ffffff',
   },
   content: {
     flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 48,
+    paddingBottom: 32,
     justifyContent: 'center',
+  },
+  logoContainer: {
     alignItems: 'center',
+    marginBottom: 48,
+  },
+  welcomeSection: {
+    alignItems: 'center',
+    marginBottom: 48,
+    gap: 8,
+  },
+  welcomeTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    lineHeight: 36,
+    color: '#18181b',
+    textAlign: 'center',
+    fontFamily: 'Inter',
+    letterSpacing: -0.5,
+  },
+  welcomeSubtitle: {
+    fontSize: 16,
+    fontWeight: '400',
+    lineHeight: 24,
+    color: '#71717a',
+    textAlign: 'center',
+    fontFamily: 'Inter',
+  },
+  cardsContainer: {
+    width: '100%',
+    gap: 16,
+    marginBottom: 32,
+  },
+  clientCard: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  cardContent: {
     padding: 20,
   },
-  welcomeContainer: {
+  cardHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 16,
+    justifyContent: 'space-between',
     marginBottom: 8,
   },
-  welcomeText: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: '#fff',
-    textAlign: 'center',
-    letterSpacing: 0.5,
-    lineHeight: 40,
+  cardTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    lineHeight: 28,
+    color: '#18181b',
+    fontFamily: 'Inter',
+    letterSpacing: -0.3,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    marginTop: 8,
-    marginBottom: 12,
-    color: '#fff',
-    textAlign: 'center',
-  },
-  subtitle: {
-    fontSize: 18,
-    color: '#fff',
-    marginBottom: 5,
-    textAlign: 'center',
-    opacity: 0.9,
+  cardDescription: {
+    fontSize: 14,
+    fontWeight: '400',
+    lineHeight: 20,
+    color: '#71717a',
+    fontFamily: 'Inter',
   },
   noteText: {
     fontSize: 14,
-    color: '#fff',
+    fontWeight: '400',
+    lineHeight: 20,
+    color: '#71717a',
     textAlign: 'center',
-    marginBottom: 64,
-    opacity: 0.8,
+    fontFamily: 'Inter',
     fontStyle: 'italic',
-  },
-  buttonContainer: {
-    width: '100%',
-    maxWidth: 320,
-    gap: 16,
-    marginBottom: 48,
-  },
-  button: {
-    backgroundColor: '#9333EA',
-    paddingVertical: 18,
-    paddingHorizontal: 32,
-    borderRadius: 12,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  buttonText: {
-    color: '#fff',
-    fontSize: 20,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  overrideContainer: {
-    width: '100%',
-    maxWidth: 320,
-    marginTop: 32,
-    paddingTop: 24,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.3)',
-  },
-  overrideTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-    marginBottom: 4,
-    textAlign: 'center',
-    opacity: 0.9,
-  },
-  overrideSubtitle: {
-    fontSize: 12,
-    color: '#fff',
-    marginBottom: 16,
-    textAlign: 'center',
-    opacity: 0.7,
-  },
-  overrideButtonContainer: {
-    flexDirection: 'row',
-    gap: 12,
-    justifyContent: 'center',
-  },
-  overrideButton: {
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    alignItems: 'center',
-    flex: 1,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-  },
-  overrideButtonText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
   },
 });
 

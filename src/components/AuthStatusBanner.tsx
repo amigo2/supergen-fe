@@ -116,7 +116,7 @@ export default function AuthStatusBanner() {
         disabled={isTesting}
       >
         {isTesting ? (
-          <ActivityIndicator size="small" color="#9333EA" />
+          <ActivityIndicator size="small" color="#14b8a6" />
         ) : (
           <Text style={styles.testButtonText}>Test</Text>
         )}
@@ -141,12 +141,17 @@ const styles = StyleSheet.create({
   message: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    lineHeight: 20,
+    color: '#18181b',
     marginBottom: 4,
+    fontFamily: 'Inter',
   },
   details: {
     fontSize: 12,
-    color: '#666',
+    fontWeight: '400',
+    lineHeight: 16,
+    color: '#71717a',
+    fontFamily: 'Inter',
   },
   testButton: {
     paddingHorizontal: 12,
@@ -154,13 +159,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#9333EA',
+    borderColor: '#14b8a6',
     marginLeft: 8,
   },
   testButtonText: {
-    color: '#9333EA',
+    color: '#14b8a6',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
+    fontFamily: 'Inter',
   },
 });
 

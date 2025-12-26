@@ -1,5 +1,4 @@
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { View, Text, StyleSheet, TouchableOpacity, SafeAreaView } from 'react-native';
 
 interface ErrorScreenProps {
   message: string;
@@ -8,12 +7,7 @@ interface ErrorScreenProps {
 
 export default function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
   return (
-    <LinearGradient
-      colors={['#9333EA', '#EC4899']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.container}
-    >
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.content}>
         <Text style={styles.errorIcon}>⚠️</Text>
         <Text style={styles.errorMessage}>{message}</Text>
@@ -23,48 +17,49 @@ export default function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
           </TouchableOpacity>
         )}
       </View>
-    </LinearGradient>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#ffffff',
   },
   content: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 24,
   },
   errorIcon: {
     fontSize: 64,
     marginBottom: 24,
   },
   errorMessage: {
-    fontSize: 18,
-    color: '#fff',
+    fontSize: 16,
+    fontWeight: '500',
+    lineHeight: 24,
+    color: '#18181b',
     textAlign: 'center',
     marginBottom: 32,
-    fontWeight: '600',
-    opacity: 0.95,
+    fontFamily: 'Inter',
   },
   retryButton: {
-    backgroundColor: '#9333EA',
-    paddingHorizontal: 32,
-    paddingVertical: 14,
-    borderRadius: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
+    backgroundColor: '#14b8a6',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 9999,
+    minWidth: 120,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   retryButtonText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '500',
+    lineHeight: 20,
+    fontFamily: 'Inter',
   },
 });
 

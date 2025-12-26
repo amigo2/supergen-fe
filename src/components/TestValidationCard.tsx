@@ -926,9 +926,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
   // Sub-renderers for cleaner structure
   const renderHeader = () => (
-    <View style={styles.cardHeader}>
-      <Text style={styles.cardTitle}>Test Validation</Text>
-    </View>
+    // Header removed - title is now in the screen header to avoid duplication
+    null
   );
 
   const renderForm = () => (
@@ -1209,7 +1208,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         <Pressable
           style={({ pressed }) => [
             styles.buttonNoFlex,
-            { backgroundColor: isSyncing ? '#6B7280' : '#8B5CF6' }, // Purple
+            { backgroundColor: isSyncing ? '#6B7280' : '#14b8a6' }, // Teal (matching design system)
             pressed && { opacity: 0.7 }
           ]}
           onPress={onSyncTemplate}
@@ -1264,82 +1263,46 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
   const renderAnalysisDashboard = () => {
     if (!validationResults?.raw_results || validationResults.raw_results.length === 0) return null;
 
+    // Calculate feature type counts
+    const featureTypes: { [key: string]: number } = {};
+    validationResults.raw_results.forEach(r => {
+      const ft = r.feature_type || 'deep';
+      featureTypes[ft] = (featureTypes[ft] || 0) + 1;
+    });
+    const primaryFeatureType = Object.keys(featureTypes)[0] || 'deep';
+    const primaryFeatureCount = featureTypes[primaryFeatureType] || 0;
+
+    // Calculate averages
+    const avgSim = validationResults.raw_results.reduce((sum: number, r: any) => {
+      const sim = r.base_sim !== undefined ? r.base_sim : (r.sim_ratio || 0) * (r.threshold || 0);
+      return sum + sim;
+    }, 0) / validationResults.raw_results.length;
+    const avgConf = validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.confidence || 0), 0) / validationResults.raw_results.length;
+    const avgThr = validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.threshold || 0), 0) / validationResults.raw_results.length;
+
     return (
-      <View style={styles.analysisDashboard}>
-        <Text style={styles.analysisTitle}>📊 Accuracy Analysis</Text>
-        <View style={styles.analysisGrid}>
-          {/* Status breakdown */}
-          <View style={styles.analysisCard}>
-            <Text style={styles.analysisCardTitle}>Status</Text>
-            <Text style={styles.analysisStatFull}>
-              ✅ Full: {validationResults.raw_results.filter(r => r.setting?.fitted).length}
-            </Text>
-            <Text style={styles.analysisStatEmpty}>
-              ⬜ Empty: {validationResults.raw_results.filter(r => r.setting?.empty).length}
-            </Text>
-            <Text style={styles.analysisStatError}>
-              ❌ Wrong: {validationResults.raw_results.filter(r => !r.setting?.fitted && !r.setting?.empty).length}
-            </Text>
-          </View>
+      <View style={styles.summaryCardsContainer}>
+        {/* FEATURES Card */}
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryCardLabel}>FEATURES</Text>
+          <Text style={styles.summaryCardValue}>{primaryFeatureType}: {primaryFeatureCount}</Text>
+        </View>
 
-          {/* Confidence breakdown */}
-          <View style={styles.analysisCard}>
-            <Text style={styles.analysisCardTitle}>Confidence</Text>
-            <Text style={styles.analysisStatFull}>
-              🟢 High: {validationResults.raw_results.filter(r => (r.confidence || 0) >= 0.7).length}
+        {/* AVERAGES Card */}
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryCardLabel}>AVERAGES</Text>
+          <View style={styles.summaryCardValues}>
+            <Text style={styles.summaryCardValue}>
+              Sim: {(avgSim * 100).toFixed(1)}%
             </Text>
-            <Text style={styles.analysisStatMedium}>
-              🟡 Medium: {validationResults.raw_results.filter(r => (r.confidence || 0) >= 0.4 && (r.confidence || 0) < 0.7).length}
+            <Text style={styles.summaryCardValue}>
+              Conf: {(avgConf * 100).toFixed(1)}%
             </Text>
-            <Text style={styles.analysisStatError}>
-              🔴 Low: {validationResults.raw_results.filter(r => (r.confidence || 0) < 0.4).length}
-            </Text>
-          </View>
-
-          {/* Feature types */}
-          <View style={styles.analysisCard}>
-            <Text style={styles.analysisCardTitle}>Features</Text>
-            {(() => {
-              const featureTypes: { [key: string]: number } = {};
-              validationResults.raw_results.forEach(r => {
-                const ft = r.feature_type || 'unknown';
-                featureTypes[ft] = (featureTypes[ft] || 0) + 1;
-              });
-              return Object.entries(featureTypes).map(([ft, count]) => (
-                <Text key={ft} style={styles.analysisFeatureType}>
-                  {ft}: {count}
-                </Text>
-              ));
-            })()}
-          </View>
-
-          {/* Average metrics */}
-          <View style={styles.analysisCard}>
-            <Text style={styles.analysisCardTitle}>Averages</Text>
-            <Text style={styles.analysisMetric}>
-              Sim: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.sim_ratio || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
-            </Text>
-            <Text style={styles.analysisMetric}>
-              Conf: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.confidence || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
-            </Text>
-            <Text style={styles.analysisMetric}>
-              Thr: {(validationResults.raw_results.reduce((sum: number, r: any) => sum + (r.threshold || 0), 0) / validationResults.raw_results.length * 100).toFixed(1)}%
+            <Text style={styles.summaryCardValue}>
+              Thr: {(avgThr * 100).toFixed(1)}%
             </Text>
           </View>
         </View>
-
-        {/* Problem slots */}
-        {validationResults.raw_results.filter((r: any) => r.low_confidence).length > 0 && (
-          <View style={styles.problemSlots}>
-            <Text style={styles.problemSlotsTitle}>⚠️ Low Confidence Slots:</Text>
-            <Text style={styles.problemSlotsList}>
-              {validationResults.raw_results
-                .filter(r => r.low_confidence)
-                .map(r => `#${r.slot_index + 1}`)
-                .join(', ')}
-            </Text>
-          </View>
-        )}
       </View>
     );
   };
@@ -1394,7 +1357,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
             {/* Debug Raw Results Toggle */}
             {validationResults && (
-              <View style={{ marginTop: 16 }}>
+              <View style={{ marginTop: 16, marginBottom: 16 }}>
                 <TouchableOpacity
                   style={[styles.buttonNoFlex, { backgroundColor: '#475569', marginBottom: 8 }]}
                   onPress={() => setShowRawResults(!showRawResults)}
@@ -1423,82 +1386,55 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
             {validationResults.raw_results && validationResults.raw_results.length > 0 && (
               <View style={styles.resultsList}>
-                {validationResults.raw_results.map((result, index) => (
-                  <View key={index} style={styles.resultItem}>
-                    <View style={styles.slotHeader}>
-                      <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
-                      <View
-                        style={[
-                          styles.statusBadge,
-                          result.setting?.empty || (!result.setting?.fitted)
-                            ? styles.statusEmpty
-                            : styles.statusFilled,
-                        ]}
-                      >
-                        <Text style={styles.statusText}>
-                          {result.setting?.empty
-                            ? 'Empty'
-                            : result.setting?.fitted
-                              ? 'Fitted'
-                              : 'Wrong'}
+                {validationResults.raw_results.map((result, index) => {
+                  const simValue = result.base_sim !== undefined 
+                    ? result.base_sim 
+                    : (result.sim_ratio || 0) * (result.threshold || 0);
+                  const simPercent = (simValue * 100).toFixed(1);
+                  const pxSim = result.px_sim !== undefined ? (result.px_sim * 100).toFixed(0) : '0';
+                  const featSim = result.feat_sim !== undefined ? (result.feat_sim * 100).toFixed(0) : '0';
+                  const thrPercent = result.threshold !== undefined ? (result.threshold * 100).toFixed(1) : '0.0';
+                  const confPercent = result.confidence !== undefined ? (result.confidence * 100).toFixed(0) : '100';
+                  const isPassed = simValue >= (result.threshold || 0);
+
+                  return (
+                    <View key={index} style={styles.resultItem}>
+                      <View style={styles.slotHeader}>
+                        <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
+                        {result.setting?.fitted && (
+                          <View style={styles.statusBadgeFitted}>
+                            <Text style={styles.statusTextFitted}>Fitted</Text>
+                          </View>
+                        )}
+                      </View>
+                      
+                      {result.feature_type && (
+                        <Text style={styles.featureTypeLabel}>{result.feature_type}</Text>
+                      )}
+                      
+                      <View style={styles.slotMetrics}>
+                        <Text style={styles.simMetric}>
+                          Sim: {simPercent}% (Px: {pxSim}%, Feat: {featSim}%)
+                        </Text>
+                        <Text style={styles.thrMetric}>
+                          Thr: {thrPercent}%
+                        </Text>
+                        {isPassed && (
+                          <Text style={styles.checkmark}>✓</Text>
+                        )}
+                        <Text style={styles.confMetric}>
+                          {confPercent}%
                         </Text>
                       </View>
-                      {result.low_confidence && (
-                        <Text style={styles.lowConfidenceBadge}>⚠️ Low</Text>
-                      )}
-                      {result.uncertain && !result.low_confidence && (
-                        <Text style={styles.uncertainBadge}>❓</Text>
+                      
+                      {result.uuid && (
+                        <Text style={styles.uuid} numberOfLines={1}>
+                          {result.uuid}
+                        </Text>
                       )}
                     </View>
-                    {(result.sim_ratio !== undefined || result.base_sim !== undefined) && (
-                      <View style={styles.simScores}>
-                        {result.feature_type && (
-                          <Text style={[styles.simScoreText, styles.featureType]}>
-                            {result.feature_type}
-                          </Text>
-                        )}
-                        <Text style={styles.simScoreText}>
-                          <Text style={styles.simScoreLabel}>Sim: </Text>
-                          {result.base_sim !== undefined
-                            ? (result.base_sim * 100).toFixed(1)
-                            : ((result.sim_ratio || 0) * (result.threshold || 0) * 100).toFixed(1)}%
-                          {(result.px_sim !== undefined && result.feat_sim !== undefined && (result.px_sim > 0 || result.feat_sim > 0)) && (
-                            <Text style={{ fontSize: 10, color: '#666' }}>
-                              {' '}(Px: {(result.px_sim * 100).toFixed(0)}%, Feat: {(result.feat_sim * 100).toFixed(0)}%)
-                            </Text>
-                          )}
-                        </Text>
-                        <Text style={styles.simScoreText}>
-                          <Text style={styles.simScoreLabel}>Thr: </Text>
-                          {result.threshold !== undefined ? (result.threshold * 100).toFixed(1) : '?'}%
-                        </Text>
-                        <Text style={[
-                          styles.simScoreText,
-                          (result.base_sim !== undefined ? result.base_sim : (result.sim_ratio || 0) * (result.threshold || 0)) >= (result.threshold || 0)
-                            ? styles.simPass
-                            : styles.simFail
-                        ]}>
-                          {(result.base_sim !== undefined ? result.base_sim : (result.sim_ratio || 0) * (result.threshold || 0)) >= (result.threshold || 0) ? '✓' : '✗'}
-                        </Text>
-                        {result.confidence !== undefined && (
-                          <Text style={[
-                            styles.simScoreText,
-                            styles.confidenceBadge,
-                            result.confidence >= 0.7 ? styles.confidenceHigh :
-                              result.confidence >= 0.4 ? styles.confidenceMedium : styles.confidenceLow
-                          ]}>
-                            {(result.confidence * 100).toFixed(0)}%
-                          </Text>
-                        )}
-                      </View>
-                    )}
-                    {result.uuid && (
-                      <Text style={styles.uuid} numberOfLines={1}>
-                        {result.uuid}
-                      </Text>
-                    )}
-                  </View>
-                ))}
+                  );
+                })}
               </View>
             )}
           </View>
@@ -1509,7 +1445,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
   return (
     <View style={styles.card}>
-      {renderHeader()}
+      {/* Header removed - title is now in the screen header to avoid duplication */}
 
       <View style={styles.cardBody}>
         {renderForm()}
@@ -2054,54 +1990,62 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    marginBottom: 4,
   },
   slotIndex: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#14b8a6',
-    minWidth: 60,
+    color: '#7c3aed', // Purple/lavender color from Figma
+    fontFamily: 'Inter',
   },
-  statusBadge: {
+  statusBadgeFitted: {
+    backgroundColor: '#10b981', // Green for Fitted
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 4,
   },
-  statusEmpty: {
-    backgroundColor: '#fee2e2',
-  },
-  statusFilled: {
-    backgroundColor: '#d1fae5',
-  },
-  // statusError is consolidated with statusEmpty as they use same color
-  statusText: {
+  statusTextFitted: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#333',
+    color: '#ffffff',
+    fontFamily: 'Inter',
   },
-  simScores: {
+  featureTypeLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#7c3aed', // Purple/lavender color
+    fontFamily: 'Inter',
+    marginBottom: 4,
+  },
+  slotMetrics: {
     flexDirection: 'row',
-    gap: 12,
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 4,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: '#f3f4f6',
   },
-  simScoreText: {
-    fontSize: 11,
-    color: '#666',
+  simMetric: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#10b981', // Green color for Sim
+    fontFamily: 'Inter',
   },
-  simScoreLabel: {
-    fontWeight: '600',
-    color: '#14b8a6',
+  thrMetric: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#3b82f6', // Blue color for Thr
+    fontFamily: 'Inter',
   },
-  featureType: {
-    backgroundColor: '#f3e8ff',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    color: '#7c3aed',
-    fontWeight: '600',
-    fontSize: 10,
+  checkmark: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#10b981', // Green checkmark
+  },
+  confMetric: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#10b981', // Green color for confidence percentage
+    fontFamily: 'Inter',
   },
   simPass: {
     color: '#10b981',
@@ -2148,72 +2092,39 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginLeft: 2,
   },
-  // ✅ Error Analysis Dashboard styles
-  analysisDashboard: {
+  // ✅ Summary Cards (Figma Design)
+  summaryCardsContainer: {
+    flexDirection: 'row',
+    gap: 12,
     marginTop: 16,
-    padding: 12,
+    marginBottom: 16,
+  },
+  summaryCard: {
+    flex: 1,
     backgroundColor: '#f9fafb',
+    padding: 12,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#e4e4e7',
   },
-  analysisTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#374151',
-    marginBottom: 12,
-  },
-  analysisGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  analysisCard: {
-    flex: 1,
-    minWidth: '45%',
-    backgroundColor: '#fff',
-    padding: 10,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-  },
-  analysisCardTitle: {
+  summaryCardLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#6b7280',
-    marginBottom: 6,
+    color: '#71717a',
+    marginBottom: 8,
     textTransform: 'uppercase',
+    fontFamily: 'Inter',
+    letterSpacing: 0.5,
   },
-  analysisStatFull: {
-    fontSize: 12,
-    color: '#059669',
-    marginBottom: 2,
+  summaryCardValues: {
+    gap: 4,
   },
-  analysisStatEmpty: {
-    fontSize: 12,
-    color: '#6b7280',
-    marginBottom: 2,
-  },
-  analysisStatMedium: {
-    fontSize: 12,
-    color: '#d97706',
-    marginBottom: 2,
-  },
-  analysisStatError: {
-    fontSize: 12,
-    color: '#dc2626',
-    marginBottom: 2,
-  },
-  // analysisStatHigh consolidated with analysisStatFull
-  analysisFeatureType: {
-    fontSize: 11,
-    color: '#7c3aed',
-    marginBottom: 2,
-  },
-  analysisMetric: {
-    fontSize: 12,
-    color: '#374151',
-    marginBottom: 2,
+  summaryCardValue: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#7c3aed', // Purple/lavender color
+    fontFamily: 'Inter',
+    lineHeight: 18,
   },
   problemSlots: {
     marginTop: 12,
@@ -2235,9 +2146,9 @@ const styles = StyleSheet.create({
   },
   uuid: {
     fontSize: 12,
-    color: '#666',
-    fontFamily: 'monospace',
-    marginTop: 4,
+    color: '#71717a',
+    fontFamily: 'Inter',
+    marginTop: 6,
   },
   resultsHeader: {
     flexDirection: 'row',

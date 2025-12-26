@@ -100,9 +100,9 @@ if [ -n "$CLOUDFRONT_DIST_ID" ]; then
   aws cloudfront create-invalidation \
     --distribution-id "$CLOUDFRONT_DIST_ID" \
     --paths "/*" \
-    --region "${REGION}" \
     --output json > /dev/null 2>&1 || echo -e "${YELLOW}⚠️  Could not invalidate CloudFront cache (distribution may not exist yet)${NC}"
   echo -e "${GREEN}✓ CloudFront cache invalidation initiated${NC}"
+
 else
   echo -e "${YELLOW}⚠️  CloudFront distribution ID not found. Skipping cache invalidation.${NC}"
   echo "   Run 'terraform output frontend_cloudfront_distribution_id' to get the distribution ID"

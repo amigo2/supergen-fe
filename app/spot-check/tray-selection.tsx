@@ -876,7 +876,7 @@ export default function TraySelectionScreen() {
               <Text style={styles.sectionTitle}>Available Trays ({filteredTrays.length})</Text>
               {isLoading && (
                 <View style={styles.loadingIndicator}>
-                  <ActivityIndicator size="large" color="#9333EA" />
+                  <ActivityIndicator size="large" color="#14b8a6" />
                   <Text style={styles.loadingText}>Loading trays...</Text>
                 </View>
               )}
@@ -938,7 +938,7 @@ export default function TraySelectionScreen() {
                 <View style={styles.emptyContainer}>
                   {isLoading ? (
                     <View style={styles.loadingContainer}>
-                      <ActivityIndicator size="large" color="#9333EA" />
+                      <ActivityIndicator size="large" color="#14b8a6" />
                       <Text style={styles.loadingText}>Loading trays...</Text>
                     </View>
                   ) : (
@@ -1141,7 +1141,7 @@ export default function TraySelectionScreen() {
                         >
                           {isFetching ? (
                             <View style={styles.levelCardLoading}>
-                              <ActivityIndicator size="large" color="#9333EA" />
+                              <ActivityIndicator size="large" color="#14b8a6" />
                               <Text style={styles.levelCardLoadingText}>Loading image...</Text>
                             </View>
                           ) : imageUrl ? (
@@ -1281,7 +1281,7 @@ const styles = StyleSheet.create({
     fontSize: 32,
     fontWeight: 'bold',
     marginBottom: 8,
-    color: '#9333EA',
+    color: '#14b8a6',
   },
   subtitle: {
     fontSize: 16,
@@ -1289,12 +1289,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   logoutButton: {
-    backgroundColor: '#EC4899',
+    backgroundColor: '#14b8a6',
     paddingVertical: 10,
     paddingHorizontal: 18,
     borderRadius: 8,
     marginLeft: 16,
-    shadowColor: '#EC4899',
+    shadowColor: '#14b8a6',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
     shadowRadius: 4,
@@ -1314,11 +1314,11 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   scanButton: {
-    backgroundColor: '#9333EA',
+    backgroundColor: '#14b8a6',
     paddingVertical: 10,
     paddingHorizontal: 20,
     borderRadius: 8,
-    shadowColor: '#9333EA',
+    shadowColor: '#14b8a6',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
     shadowRadius: 4,
@@ -1362,7 +1362,7 @@ const styles = StyleSheet.create({
   },
   summaryBold: {
     fontWeight: '700',
-    color: '#9333EA',
+    color: '#14b8a6',
   },
   listContainer: {
     flex: 1,
@@ -1387,7 +1387,7 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 14,
-    color: '#9333EA',
+    color: '#14b8a6',
     fontWeight: '600',
   },
   refreshButton: {
@@ -1397,7 +1397,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   refreshButtonText: {
-    color: '#9333EA',
+    color: '#14b8a6',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -1409,14 +1409,14 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 16,
     fontSize: 16,
-    color: '#9333EA',
+    color: '#14b8a6',
     fontWeight: '600',
   },
   retryButtonInline: {
     marginTop: 12,
     paddingVertical: 10,
     paddingHorizontal: 20,
-    backgroundColor: '#9333EA',
+    backgroundColor: '#14b8a6',
     borderRadius: 8,
     alignSelf: 'center',
   },
@@ -1438,7 +1438,7 @@ const styles = StyleSheet.create({
   },
   trayItemSelected: {
     backgroundColor: '#F3E8FF',
-    borderColor: '#9333EA',
+    borderColor: '#14b8a6',
     borderWidth: 2,
   },
   trayItemContent: {
@@ -1501,9 +1501,9 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   levelCardSelected: {
-    borderColor: '#9333EA',
+    borderColor: '#14b8a6',
     borderWidth: 3,
-    shadowColor: '#9333EA',
+    shadowColor: '#14b8a6',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
@@ -1536,7 +1536,7 @@ const styles = StyleSheet.create({
   levelCardLoadingText: {
     marginTop: 12,
     fontSize: 14,
-    color: '#9333EA',
+    color: '#14b8a6',
     fontWeight: '600',
   },
   levelCardPlaceholder: {
@@ -1586,8 +1586,8 @@ const styles = StyleSheet.create({
     borderColor: '#e0e0e0',
   },
   levelButtonSelected: {
-    backgroundColor: '#9333EA',
-    borderColor: '#9333EA',
+    backgroundColor: '#14b8a6',
+    borderColor: '#14b8a6',
   },
   levelButtonText: {
     fontSize: 16,
@@ -1619,7 +1619,7 @@ const styles = StyleSheet.create({
   },
   backButtonText: {
     fontSize: 16,
-    color: '#9333EA',
+    color: '#14b8a6',
     fontWeight: '700',
   },
   validateButtonContainer: {
@@ -1627,14 +1627,14 @@ const styles = StyleSheet.create({
     marginBottom: 40, // Extra bottom padding to ensure button is visible
   },
   validateButton: {
-    backgroundColor: '#9333EA',
+    backgroundColor: '#14b8a6',
     paddingVertical: 18,
     paddingHorizontal: 32,
     borderRadius: 12,
     alignItems: 'center',
     marginTop: 0, // Removed marginTop since container has it
     marginBottom: 0, // Removed marginBottom since container has it
-    shadowColor: '#9333EA',
+    shadowColor: '#14b8a6',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
