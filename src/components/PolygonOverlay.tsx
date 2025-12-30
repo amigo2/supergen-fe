@@ -70,11 +70,10 @@ export default function PolygonOverlay({
 
     switch (polygon.status) {
       case 'detected':
-        return '#4CAF50'; // Green
+        return '#00FF00'; // Pure Green
       case 'missing':
-        return '#F44336'; // Red
       case 'empty':
-        return '#FF9800'; // Orange
+        return '#FF0000'; // Pure Red
       default:
         return '#2196F3'; // Blue
     }
@@ -222,7 +221,7 @@ export default function PolygonOverlay({
                 <Polygon
                   points={points}
                   fill={color}
-                  fillOpacity={0.4}
+                  fillOpacity={0.5}
                   stroke={color}
                   strokeWidth={polyStrokeWidth}
                   strokeOpacity={1.0}

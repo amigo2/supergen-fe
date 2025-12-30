@@ -61,6 +61,7 @@ interface ValidationResultItem {
   px_sim?: number;
   feat_sim?: number;
   uuid?: string;
+  status?: string;
   normalised_polygon?: [number, number][];
 }
 
@@ -458,7 +459,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     setValidationResults(null);
     setProgress('0:00'); // Start at 0:00
     setInferenceTime(null);
-    
+
     // Track which image we're validating
     lastValidatedImageRef.current = selectedImage;
 
@@ -512,7 +513,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
       setValidationResults(response.validation_results);
       setProgress('10:10');
-      
+
       // Reset zoom layout when new results arrive to ensure proper centering
       if (isZoomed) {
         setZoomLayout(null);
@@ -1087,7 +1088,14 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                   uuid: `template-${idx}`,
                 }));
 
-                const allPolygons = [...polygons, ...templatePolys];
+                const allPolygons = [...templatePolys, ...polygons];
+
+                // Debug: Log point counts for slots 7,8,9
+                polygons.forEach((p, idx) => {
+                  if (idx >= 7 && idx <= 9) {
+                    console.log(`🔍 [MainOverlay] Slot ${idx} (uuid=${p.uuid}): ${p.points.length} points, status=${p.status}`);
+                  }
+                });
 
                 // CRITICAL: Always use local imageDimensions for the overlay logic on mobile.
                 // The backend image_dimensions are only for parity/metadata, but visual 
@@ -1355,6 +1363,32 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
             {renderAnalysisDashboard()}
 
+            {/* Validation Legend */}
+            <View style={styles.legendContainer}>
+              <Text style={styles.legendTitle}>How to Read Results:</Text>
+
+              <View style={styles.legendItem}>
+                <Text style={[styles.legendLabel, { color: '#10b981' }]}>Sim %</Text>
+                <Text style={styles.legendText}>
+                  Visual Match Score (Texture + Shape). High % means it LOOkS correct.
+                </Text>
+              </View>
+
+              <View style={styles.legendItem}>
+                <Text style={[styles.legendLabel, { color: '#10b981' }]}>Green</Text>
+                <Text style={styles.legendText}>
+                  "Fitted" = Model Approved. Passed strict geometric & confidence checks.
+                </Text>
+              </View>
+
+              <View style={styles.legendItem}>
+                <Text style={[styles.legendLabel, { color: '#ef4444' }]}>Red</Text>
+                <Text style={styles.legendText}>
+                  "Wrong/Misfit" = Model Rejected. Even if Sim % is high, the model found a flaw (e.g. rotation off).
+                </Text>
+              </View>
+            </View>
+
             {/* Debug Raw Results Toggle */}
             {validationResults && (
               <View style={{ marginTop: 16, marginBottom: 16 }}>
@@ -1387,8 +1421,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             {validationResults.raw_results && validationResults.raw_results.length > 0 && (
               <View style={styles.resultsList}>
                 {validationResults.raw_results.map((result, index) => {
-                  const simValue = result.base_sim !== undefined 
-                    ? result.base_sim 
+                  const simValue = result.base_sim !== undefined
+                    ? result.base_sim
                     : (result.sim_ratio || 0) * (result.threshold || 0);
                   const simPercent = (simValue * 100).toFixed(1);
                   const pxSim = result.px_sim !== undefined ? (result.px_sim * 100).toFixed(0) : '0';
@@ -1401,17 +1435,24 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                     <View key={index} style={styles.resultItem}>
                       <View style={styles.slotHeader}>
                         <Text style={styles.slotIndex}>Slot {result.slot_index + 1}:</Text>
-                        {result.setting?.fitted && (
+                        {result.setting?.fitted ? (
                           <View style={styles.statusBadgeFitted}>
                             <Text style={styles.statusTextFitted}>Fitted</Text>
                           </View>
+                        ) : (
+                          // Show negative status (Wrong/Misfit/Empty)
+                          <View style={result.status === 'wrong' || result.status === 'misfit' ? styles.statusBadgeError : styles.statusBadgeWarning}>
+                            <Text style={styles.statusTextFitted}>
+                              {result.status ? result.status.toUpperCase() : 'MISSING'}
+                            </Text>
+                          </View>
                         )}
                       </View>
-                      
+
                       {result.feature_type && (
                         <Text style={styles.featureTypeLabel}>{result.feature_type}</Text>
                       )}
-                      
+
                       <View style={styles.slotMetrics}>
                         <Text style={styles.simMetric}>
                           Sim: {simPercent}% (Px: {pxSim}%, Feat: {featSim}%)
@@ -1426,7 +1467,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                           {confPercent}%
                         </Text>
                       </View>
-                      
+
                       {result.uuid && (
                         <Text style={styles.uuid} numberOfLines={1}>
                           {result.uuid}
@@ -1531,22 +1572,26 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                     // Ensure raw_results is an array
                     const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
 
+                    // Map inference results (Slots)
                     const polygons = rawResults.map(r => ({
                       points: r.normalised_polygon || [],
-                      status: ((r.setting?.empty || r.setting?.empty_box) ? 'empty' : (r.setting?.fitted ? 'detected' : 'missing')) as any,
+                      // Unified Orange mapping: 'wrong' and 'missing' both mapped to 'empty' (Orange)
+                      status: ((r.setting?.empty || r.setting?.empty_box || !r.setting?.fitted) ? 'empty' : 'detected') as any,
                       uuid: r.uuid || `slot-${r.slot_index}`,
+                      label: `S${r.slot_index + 1}`, // S1, S2, etc.
                     }));
 
                     // Add template polygons for visual alignment debugging
                     const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
                       points: tp,
-                      color: 'rgba(0, 255, 255, 0.6)', // Cyan for template
+                      color: '#00FFFF', // Pure Cyan for template (base)
                       status: 'template' as any,
-                      label: `T${idx + 1}`,
+                      label: `T${idx + 1}`, // T1, T2, etc.
                       uuid: `template-${idx}`,
                     }));
 
-                    const allPolygons = [...polygons, ...templatePolys];
+                    // Rendering order: Template polygons FIRST (bottom), Inference Slots SECOND (top)
+                    const allPolygons = [...templatePolys, ...polygons];
 
                     // Use zoomLayout if available, otherwise calculate a default layout
                     let overlayLayout = zoomLayout;
@@ -2004,6 +2049,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 4,
   },
+  statusBadgeError: {
+    backgroundColor: '#ef4444', // Red for Wrong/Misfit
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+  },
+  statusBadgeWarning: {
+    backgroundColor: '#f59e0b', // Amber for Warning/Missing
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+  },
   statusTextFitted: {
     fontSize: 12,
     fontWeight: '600',
@@ -2179,6 +2236,40 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     borderWidth: 1,
     borderColor: '#e5e7eb',
+  },
+  legendContainer: {
+    backgroundColor: '#fff',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  legendTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#333',
+    marginBottom: 8,
+    fontFamily: 'Inter',
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 6,
+  },
+  legendLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    width: 60,
+    fontFamily: 'Inter',
+  },
+  legendText: {
+    fontSize: 11,
+    color: '#555',
+    flex: 1,
+    fontFamily: 'Inter',
+    lineHeight: 16,
   },
   // Unified Processing Overlay Styles
   processingOverlay: {
