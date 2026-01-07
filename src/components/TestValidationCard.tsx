@@ -63,6 +63,10 @@ interface ValidationResultItem {
   uuid?: string;
   status?: string;
   normalised_polygon?: [number, number][];
+  alignment?: {
+    quality_valid: boolean;
+    homography: any;
+  };
 }
 
 interface ValidationResults {
@@ -71,6 +75,7 @@ interface ValidationResults {
   raw_results?: ValidationResultItem[];
   image_dimensions?: { width: number; height: number } | null;
   template_polygons?: [number, number][][];
+  metrics?: { processing_time_ms: number };
 }
 
 export default function TestValidationCard({ selectedClient }: TestValidationCardProps) {
@@ -233,6 +238,22 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       };
     });
   }, []); // Empty deps - function doesn't depend on any props/state
+
+  // ✅ NEW: Robustly trigger layout calculation whenever dimensions change
+  // This handles the race condition where onLayout might fire before onLoad or vice versa
+  React.useEffect(() => {
+    if (containerDimensions && imageDimensions?.width && imageDimensions?.height) {
+      // Use requestAnimationFrame to ensure we're not inside a render cycle
+      requestAnimationFrame(() => {
+        calculateDisplayedLayout(
+          containerDimensions.width,
+          containerDimensions.height,
+          imageDimensions.width,
+          imageDimensions.height
+        );
+      });
+    }
+  }, [containerDimensions, imageDimensions, calculateDisplayedLayout]);
 
   const pickImage = async () => {
     try {
@@ -674,16 +695,28 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
       console.log('🔄 [Bunker] Downloading content from:', signedS3Url);
 
-      const localImageUri = `${FileSystem.documentDirectory}synced_${trayType}_L${level}.jpg`;
-      const localPolygonsUri = `${FileSystem.documentDirectory}synced_${trayType}_L${level}.json`;
+      let localImageUri = '';
 
-      // Download the actual image
-      // Note: downloadAsync takes options as 3rd arg
-      await FileSystem.downloadAsync(signedS3Url, localImageUri, {
-        headers: downloadHeaders
-      });
+      if (Platform.OS === 'web') {
+        // WEB FALLBACK: Download to Blob/Memory (FileSystem not available)
+        console.log('🌍 [Bunker] Web Mode: Downloading to Blob...');
+        const imgResp = await fetch(signedS3Url, { headers: downloadHeaders });
+        if (!imgResp.ok) throw new Error('Failed to fetch image blob');
+        const blob = await imgResp.blob();
+        localImageUri = URL.createObjectURL(blob);
+        console.log('✅ [Bunker] Web Synced to ObjectURL:', localImageUri);
+      } else {
+        // NATIVE: Use FileSystem
+        localImageUri = `${FileSystem.documentDirectory}synced_${trayType}_L${level}.jpg`;
+        const localPolygonsUri = `${FileSystem.documentDirectory}synced_${trayType}_L${level}.json`;
 
-      await FileSystem.writeAsStringAsync(localPolygonsUri, JSON.stringify(polygons));
+        // Download the actual image
+        await FileSystem.downloadAsync(signedS3Url, localImageUri, {
+          headers: downloadHeaders
+        });
+
+        await FileSystem.writeAsStringAsync(localPolygonsUri, JSON.stringify(polygons));
+      }
 
       setSyncedTemplate({
         imageUri: localImageUri,
@@ -752,6 +785,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
     setIsProcessing(true);
     setProgress('Extracting Query...');
+    const startTime = performance.now();
     try {
       const queryFeats = await onnxService.extractFeatures(selectedImage);
       setProgress('Matching...');
@@ -776,7 +810,10 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       let displayPolygons = syncedTemplate?.polygons || [];
       let homographyApplied = false;
 
-      if (bunkerMode && syncedTemplate?.polygons && matchesData) {
+
+
+      // Relaxed Check: Use polygons if available, even if Bunker Mode toggle is off
+      if (syncedTemplate?.polygons && matchesData) {
         try {
           const srcPts: Point[] = [];
           const dstPts: Point[] = [];
@@ -822,7 +859,8 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
       }
 
       // If we have official polygons from a synced template, use them for status calculation
-      if (bunkerMode && syncedTemplate.polygons && syncedTemplate.polygons.length > 0) {
+      // Relaxed Check: Use polygons if available
+      if (syncedTemplate.polygons && syncedTemplate.polygons.length > 0) {
         console.log('📦 [Bunker] Using official polygons for status calculation');
 
         const BE_THRESHOLD = 0.04;
@@ -868,6 +906,10 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             setting: isFitted ? { fitted: true } : { empty: true },
             confidence: slotSim,
             sim: slotSim,
+            // Populate stats for UI
+            feat_sim: slotSim,
+            px_sim: 0,
+
             threshold: BE_THRESHOLD,
             sim_ratio: slotSim / BE_THRESHOLD,
             low_confidence: slotSim < 0.1,
@@ -893,6 +935,9 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
                 uuid: `match-${i}-${j}`,
                 setting: { fitted: true },
                 confidence: score,
+                sim: score,
+                feat_sim: score,
+                px_sim: 0,
                 normalised_polygon: [
                   [normX - 0.006, normY - 0.006],
                   [normX + 0.006, normY - 0.006],
@@ -905,20 +950,27 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         }
       }
 
+      const endTime = performance.now();
+      const execTime = Math.round(endTime - startTime);
+
       setValidationResults({
         raw_results: validationItems,
-        image_dimensions: overlayDimensions
+        image_dimensions: overlayDimensions,
+        metrics: {
+          processing_time_ms: execTime
+        }
       });
 
-      if (bunkerMode && syncedTemplate.polygons) {
+      if (syncedTemplate.polygons && syncedTemplate.polygons.length > 0) {
         const fittedCount = validationItems.filter(v => v.setting.fitted).length;
-        Alert.alert('🎯 Validation Complete', `Bunker Mode Result:\n${fittedCount} / ${validationItems.length} Instruments Fitted.`);
+        Alert.alert('🎯 Validation Complete', `Bunker Mode Result:\n${fittedCount} / ${validationItems.length} Instruments Fitted.\n⏱️ Time: ${execTime}ms`);
       } else {
-        Alert.alert('🔥 Match Success!', `Visualized ${validationItems.length} valid links on screen.`);
+        Alert.alert('🔥 Match Success!', `Visualized ${validationItems.length} valid links on screen.\n⏱️ Time: ${execTime}ms`);
       }
-    } catch (e: any) {
+
+    } catch (e) {
       console.error(e);
-      Alert.alert('Matching Error', e.message);
+      Alert.alert('Matching Error', (e as any).message);
     } finally {
       setIsProcessing(false);
       setProgress('');
@@ -1163,15 +1215,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         />
       </View>
 
-      {/* Bunker Mode Toggle */}
-      <TouchableOpacity
-        style={[styles.bunkerToggle, bunkerMode && styles.bunkerToggleActive]}
-        onPress={() => setBunkerMode(!bunkerMode)}
-      >
-        <Text style={styles.bunkerToggleText}>
-          {bunkerMode ? '🛡️ Bunker Mode (Offline)' : '🌐 Online Mode (Cloud)'}
-        </Text>
-      </TouchableOpacity>
+
 
       {/* Cloud Validation Button (only shown when not in bunker mode) */}
       {!bunkerMode && (
@@ -1198,25 +1242,23 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
     <View style={styles.aiEdgeSection}>
       <Text style={styles.sectionTitle}>🤖 On-Device AI Tools</Text>
 
-      <Pressable
-        style={({ pressed }) => [
-          styles.buttonNoFlex,
-          styles.buttonPrimary,
-          (!selectedImage) && styles.buttonDisabled,
-          pressed && { opacity: 0.7 }
-        ]}
-        onPress={runOnDeviceInference}
-        disabled={!selectedImage || isProcessing}
+      {/* 1. Bunker Mode Toggle */}
+      <TouchableOpacity
+        style={[styles.bunkerToggle, bunkerMode && styles.bunkerToggleActive, { marginBottom: 16 }]}
+        onPress={() => setBunkerMode(!bunkerMode)}
       >
-        <Text style={styles.buttonText}>⚡️ Run SuperPoint Extraction</Text>
-      </Pressable>
+        <Text style={styles.bunkerToggleText}>
+          {bunkerMode ? '🛡️ Bunker Mode (Offline)' : '🌐 Online Mode (Cloud)'}
+        </Text>
+      </TouchableOpacity>
 
+      {/* 2. Sync Official Template */}
       <View style={styles.syncSection}>
         <Text style={styles.subSectionTitle}>📦 Bunker Mode Assets</Text>
         <Pressable
           style={({ pressed }) => [
             styles.buttonNoFlex,
-            { backgroundColor: isSyncing ? '#6B7280' : '#14b8a6' }, // Teal (matching design system)
+            { backgroundColor: isSyncing ? '#6B7280' : '#14b8a6' },
             pressed && { opacity: 0.7 }
           ]}
           onPress={onSyncTemplate}
@@ -1225,7 +1267,7 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
           {isSyncing ? (
             <ActivityIndicator size="small" color="#fff" />
           ) : (
-            <Text style={styles.buttonText}>💾 Sync Official Template (Cloud → Device)</Text>
+            <Text style={styles.buttonText}>💾 Sync Official Template</Text>
           )}
         </Pressable>
         {syncedTemplate.trayType && (
@@ -1235,9 +1277,39 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         )}
       </View>
 
+      {/* 3. In-Device Validation Main Action */}
+      <Pressable
+        style={({ pressed }) => [
+          styles.buttonNoFlex,
+          { backgroundColor: '#10B981', marginBottom: 20 }, // Green
+          (!selectedImage || !syncedTemplate.polygons) && styles.buttonDisabled,
+          pressed && { opacity: 0.7 }
+        ]}
+        onPress={onMatchOnDevice}
+        disabled={!selectedImage || !syncedTemplate.polygons || isProcessing}
+      >
+        <Text style={styles.buttonText}>📱 In-Device Validation</Text>
+      </Pressable>
+
+      {/* 4. LightGlue Matcher Tools */}
       <View style={styles.lightGlueSection}>
         <Text style={styles.subSectionTitle}>🤝 LightGlue Matcher</Text>
         <View style={styles.verticalButtonGroup}>
+          {/* Run SuperPoint Extraction */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.buttonNoFlex,
+              styles.buttonPrimary,
+              (!selectedImage) && styles.buttonDisabled,
+              pressed && { opacity: 0.7 }
+            ]}
+            onPress={runOnDeviceInference}
+            disabled={!selectedImage || isProcessing}
+          >
+            <Text style={styles.buttonText}>⚡️ Run SuperPoint Extraction</Text>
+          </Pressable>
+
+          {/* Register Reference Image */}
           <Pressable
             style={({ pressed }) => [
               styles.buttonNoFlex,
@@ -1249,19 +1321,6 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             disabled={!selectedImage || isProcessing}
           >
             <Text style={styles.buttonText}>📸 Register Reference Image</Text>
-          </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.buttonNoFlex,
-              { backgroundColor: '#10B981' }, // Green
-              (!selectedImage || !referenceFeatures) && styles.buttonDisabled,
-              pressed && { opacity: 0.7 }
-            ]}
-            onPress={onMatchOnDevice}
-            disabled={!selectedImage || !referenceFeatures || isProcessing}
-          >
-            <Text style={styles.buttonText}>📱 In-Device Validation</Text>
           </Pressable>
         </View>
       </View>
@@ -1334,6 +1393,20 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
         ) : (
           <View style={styles.resultsContent}>
             <View style={styles.resultSummary}>
+              {/* ✅ NEW: Check for Global Validation Failure (e.g. Alignment Failed) */}
+              {validationResults.detected_instruments?.length === 0 &&
+                validationResults.missing_instruments?.length > 0 &&
+                validationResults.raw_results?.[0]?.alignment?.quality_valid === false && (
+                  <View style={{ marginBottom: 16, padding: 12, backgroundColor: '#FEE2E2', borderRadius: 8, borderWidth: 1, borderColor: '#EF4444' }}>
+                    <Text style={{ color: '#B91C1C', fontWeight: 'bold', fontSize: 16, marginBottom: 4 }}>
+                      ⚠️ Validation Failed
+                    </Text>
+                    <Text style={{ color: '#B91C1C', fontSize: 14 }}>
+                      Not able to do validation due to poor image alignment or invalid tray.
+                    </Text>
+                  </View>
+                )}
+
               <Text style={styles.resultSummaryText}>
                 <Text style={styles.resultSummaryLabel}>Status:</Text> Completed
               </Text>
@@ -1561,83 +1634,74 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
             >
               {imageUri && (
                 <View style={styles.modalImageContainer}>
-                  <Image
-                    source={imageUri ? { uri: imageUri } : undefined}
-                    style={styles.modalImage}
-                    resizeMode="contain"
-                  />
-
-                  {validationResults && (() => {
-                    const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
-                    // Ensure raw_results is an array
-                    const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
-
-                    // Map inference results (Slots)
-                    const polygons = rawResults.map(r => ({
-                      points: r.normalised_polygon || [],
-                      // Unified Orange mapping: 'wrong' and 'missing' both mapped to 'empty' (Orange)
-                      status: ((r.setting?.empty || r.setting?.empty_box || !r.setting?.fitted) ? 'empty' : 'detected') as any,
-                      uuid: r.uuid || `slot-${r.slot_index}`,
-                      label: `S${r.slot_index + 1}`, // S1, S2, etc.
-                    }));
-
-                    // Add template polygons for visual alignment debugging
-                    const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
-                      points: tp,
-                      color: '#00FFFF', // Pure Cyan for template (base)
-                      status: 'template' as any,
-                      label: `T${idx + 1}`, // T1, T2, etc.
-                      uuid: `template-${idx}`,
-                    }));
-
-                    // Rendering order: Template polygons FIRST (bottom), Inference Slots SECOND (top)
-                    const allPolygons = [...templatePolys, ...polygons];
-
-                    // Use zoomLayout if available, otherwise calculate a default layout
-                    let overlayLayout = zoomLayout;
-                    if (!overlayLayout && finalDims.width > 0 && finalDims.height > 0) {
-                      // Calculate a default layout based on container (will be updated by onLayout)
-                      // This ensures the overlay renders even before onLayout fires
-                      const containerWidth = Dimensions.get('window').width;
-                      const containerHeight = Dimensions.get('window').height;
-                      const imgAspect = finalDims.width / finalDims.height;
-                      const containerAspect = containerWidth / containerHeight;
-
-                      let displayedWidth, displayedHeight, offsetX = 0, offsetY = 0;
-
-                      if (imgAspect > containerAspect) {
-                        displayedWidth = containerWidth;
-                        displayedHeight = containerWidth / imgAspect;
-                        offsetY = (containerHeight - displayedHeight) / 2;
-                      } else {
-                        displayedHeight = containerHeight;
-                        displayedWidth = containerHeight * imgAspect;
-                        offsetX = (containerWidth - displayedWidth) / 2;
-                      }
-
-                      overlayLayout = { x: offsetX, y: offsetY, width: displayedWidth, height: displayedHeight };
-                    }
-
-                    // Always render overlay if we have validation results, even without zoomLayout
-                    // The guide frame should always show when showGuideFrame is true
-                    if (!overlayLayout && finalDims.width > 0 && finalDims.height > 0) {
-                      // Fallback: use full container if no layout calculated yet
-                      const containerWidth = Dimensions.get('window').width;
-                      const containerHeight = Dimensions.get('window').height;
-                      overlayLayout = { x: 0, y: 0, width: containerWidth, height: containerHeight };
-                    }
-
-                    return overlayLayout && finalDims.width > 0 && finalDims.height > 0 ? (
-                      <PolygonOverlay
-                        polygons={allPolygons}
-                        imageWidth={finalDims.width}
-                        imageHeight={finalDims.height}
-                        displayedLayout={overlayLayout}
-                        containerStyle={styles.polygonOverlay}
-                        showGuideFrame={true}
+                  {zoomLayout ? (
+                    // TIGHT WRAPPER MODE: Layout is known, force exact dimensions
+                    <View style={{
+                      width: zoomLayout.width,
+                      height: zoomLayout.height,
+                      position: 'relative',
+                      // No overflow hidden so polygons at edge are visible
+                    }}>
+                      <Image
+                        source={imageUri ? { uri: imageUri } : undefined}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          resizeMode: 'stretch' // Force fill the wrapper, wrapper aspect == image aspect
+                        }}
                       />
-                    ) : null;
-                  })()}
+                      {validationResults && (() => {
+                        const finalDims = validationResults.image_dimensions || imageDimensions || { width: 1, height: 1 };
+
+                        // Prep polygons (copied logic)
+                        const rawResults = Array.isArray(validationResults.raw_results) ? validationResults.raw_results : [];
+                        const polygons = rawResults.map(r => ({
+                          points: r.normalised_polygon || [],
+                          status: ((r.setting?.empty || r.setting?.empty_box || !r.setting?.fitted) ? 'empty' : 'detected') as any,
+                          uuid: r.uuid || `slot-${r.slot_index}`,
+                          label: `S${r.slot_index + 1}`,
+                        }));
+                        const templatePolys = (validationResults?.template_polygons || []).map((tp: [number, number][], idx: number) => ({
+                          points: tp,
+                          color: '#00FFFF',
+                          status: 'template' as any,
+                          label: `T${idx + 1}`,
+                          uuid: `template-${idx}`,
+                        }));
+                        const allPolygons = [...templatePolys, ...polygons];
+
+                        // displayedLayout for PolygonOverlay internal mapping
+                        // In Tight Wrapper, we want it to treat the "screen" as matching the wrapper size
+                        // Since we are 100% of wrapper, x/y are 0
+                        const tightLayout = { x: 0, y: 0, width: zoomLayout.width, height: zoomLayout.height };
+
+                        return (
+                          <PolygonOverlay
+                            polygons={allPolygons}
+                            imageWidth={finalDims.width}
+                            imageHeight={finalDims.height}
+                            displayedLayout={tightLayout}
+                            containerStyle={{
+                              position: 'absolute',
+                              top: 0,
+                              left: 0,
+                              width: '100%',
+                              height: '100%',
+                              zIndex: 10
+                            }}
+                            showGuideFrame={true}
+                          />
+                        );
+                      })()}
+                    </View>
+                  ) : (
+                    // FALLBACK MODE: Layout not ready, render Image normally to trigger onLayout
+                    <Image
+                      source={imageUri ? { uri: imageUri } : undefined}
+                      style={styles.modalImage}
+                      resizeMode="contain"
+                    />
+                  )}
                 </View>
               )}
             </ScrollView>
