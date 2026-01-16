@@ -230,12 +230,12 @@ export default function PolygonOverlay({
                   <SvgText
                     x={centerX}
                     y={centerY}
-                    fill="#FFFFFF"
+                    fill="#000000"
                     fontSize={Math.max(12, imageWidth * 0.015)}
                     fontWeight="bold"
                     textAnchor="middle"
                     alignmentBaseline="middle"
-                    stroke="rgba(0,0,0,0.5)"
+                    stroke="#FFFFFF"
                     strokeWidth={1}
                   >
                     {polygon.label}

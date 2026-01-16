@@ -1528,7 +1528,10 @@ export default function TestValidationCard({ selectedClient }: TestValidationCar
 
                       <View style={styles.slotMetrics}>
                         <Text style={styles.simMetric}>
-                          Sim: {simPercent}% (Px: {pxSim}%, Feat: {featSim}%)
+                          Score: {simPercent}%
+                        </Text>
+                        <Text style={[styles.simMetric, { color: '#64748b', fontSize: 12 }]}>
+                          Misfit: {pxSim}% | Empty: {featSim}%
                         </Text>
                         <Text style={styles.thrMetric}>
                           Thr: {thrPercent}%
